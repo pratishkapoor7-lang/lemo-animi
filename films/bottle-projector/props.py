@@ -120,6 +120,22 @@ def _panel_with_hole(name, w, h, t, r, hz, mat, parent):
         f.append((i, j, 2*seg+j, 2*seg+i)); f.append((seg+i, 3*seg+i, 3*seg+j, seg+j))
     return lib.mesh_obj(name, v, f, mat, False, parent)
 
+def brand_badge(loc, rot, width, parent):
+    """Amber rounded plate with the channel name in heavy dark type; faces local +Z."""
+    w, h, r = width, width * 0.27, width * 0.06
+    pts = []
+    for cx, cy, a0 in ((w/2 - r, h/2 - r, 0), (-w/2 + r, h/2 - r, 90), (-w/2 + r, -h/2 + r, 180), (w/2 - r, -h/2 + r, 270)):
+        pts += [(cx + r * math.cos(math.radians(a0 + k)), cy + r * math.sin(math.radians(a0 + k)), 0) for k in range(0, 91, 15)]
+    amber = lib.mat('brand_amber', (1.0, 0.45, 0.03), 0.45); ink = lib.mat('brand_ink', (0.008, 0.006, 0.004), 0.6)
+    bsdf = amber.node_tree.nodes['Principled BSDF']          # a faint glow keeps it readable in the dark shots
+    bsdf.inputs['Emission Color'].default_value = (1.0, 0.45, 0.03, 1); bsdf.inputs['Emission Strength'].default_value = 0.06
+    plate = lib.mesh_obj('brandplate', pts, [tuple(range(len(pts)))], amber, False, parent)
+    plate.location = loc; plate.rotation_euler = rot
+    t = lib.text('TezFilmz', w * 0.2, (0, 0, 0.004), ink, (0, 0, 0), plate)
+    path = '/usr/share/fonts/opentype/inter/InterDisplay-ExtraBold.otf'
+    if os.path.exists(path): t.data.font = bpy.data.fonts.load(path, check_existing=True)
+    return plate
+
 def cardboard_box(hole=True, lid_open=1.0, parent=None):
     """Box centred on the origin, floor at z=0, long axis Y, lens end at -Y.
     Returns dict: root, walls {'front','back','left','right','floor'}, liners (black paint, same keys),
@@ -158,7 +174,11 @@ def cardboard_box(hole=True, lid_open=1.0, parent=None):
         flaps['right'].rotation_euler.y = math.radians(205)*k
     set_lid(lid_open)
     ink = lib.mat('ink2', (0.02, 0.012, 0.006), 0.8)
-    label = lib.text('FRAGILE', 0.42, (W/2 + 0.006, 0.3, 0.95), ink, (math.pi/2, 0, math.pi/2), root)
+    # TezFilmz brand badges: both sides and the closed end (the lens ring fills the front)
+    q = math.pi/2
+    label = brand_badge((W/2 + 0.004, 0.0, 1.05), (q, 0, q), 2.5, root)
+    brand_badge((-W/2 - 0.004, 0.0, 1.05), (q, 0, -q), 2.5, root)
+    brand_badge((0, L/2 + 0.004, 1.05), (q, 0, math.pi), 2.3, root)
     return dict(root=root, walls=walls, liners=liners, flaps=flaps, set_lid=set_lid, disc=disc, label=label)
 
 # ---------- phone ----------
