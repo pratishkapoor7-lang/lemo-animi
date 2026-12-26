@@ -7,6 +7,8 @@ import darkroom, lib, props
 def build():
     room = darkroom.build()
     b = props.bottle(); b.location = (2.85, -0.5, 0); b.scale = (0.72,) * 3
+    rim = lib.mat('holerim', (0.55, 0.7, 0.82), 0.2)   # same cut holes as s02
+    for i in range(2): lib.tube(f'hole{i}', props.circle_points(i, 120), 0.012, rim, parent=b)
     rim = lib.area((5.5, -4.5, 4.5), 260, 1.0, (0.55, 0.72, 1.0), (2.85, -0.5, 2.0))
     warm = lib.area((0.2, -4.0, 3.0), 90, 1.2, (1.0, 0.55, 0.45), (2.85, -0.5, 1.8))
     front = lib.area((7.0, 6.0, 5.5), 120, 2.5, (1.0, 0.8, 0.62), (1.5, 0, 1.0))
