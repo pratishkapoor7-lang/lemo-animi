@@ -1,5 +1,6 @@
 """Captions + step chips on upscaled frames, synthesized music/sfx under the voiceover, encode.
-python post.py [--frames-only T ...]"""
+python post.py [--english] [--frames-only T ...]
+The default voiceover and captions are Hinglish (place_hinglish.py); --english gives the first version."""
 import json, os, subprocess, sys, wave
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
@@ -11,7 +12,11 @@ FD = '/usr/share/fonts/opentype/inter/'
 BIG = ImageFont.truetype(FD + 'InterDisplay-ExtraBold.otf' if os.path.exists(FD + 'InterDisplay-ExtraBold.otf') else FD + 'Inter-ExtraBold.otf', 84)
 CHIP = ImageFont.truetype(FD + 'Inter-Bold.otf', 34)
 AMBER = (255, 190, 55)
-words = json.load(open('audio/words.json'))
+EN = '--english' in sys.argv
+if EN: sys.argv.remove('--english')
+words = json.load(open('audio/words.json' if EN else 'audio/words_hinglish.json'))
+VO = 'audio/vo.mp3' if EN else 'audio/vo_hinglish.wav'
+OUT = 'out/bottle-projector.mp4' if EN else 'out/bottle-projector-hinglish.mp4'
 
 def phrases():
     out, cur = [], []
@@ -96,7 +101,7 @@ def audio():
     mus *= np.minimum(1, np.arange(n) / SR / 0.3) * np.minimum(1, (dur - np.arange(n) / SR) / 1.5)
     with wave.open('audio/bed.wav', 'wb') as w:
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(SR); w.writeframes((np.clip(mus * 0.55 + sfx, -1, 1) * 32767).astype('<i2').tobytes())
-    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', 'audio/vo.mp3', '-i', 'audio/bed.wav', '-filter_complex',
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', VO, '-i', 'audio/bed.wav', '-filter_complex',
         f'[0]aresample=48000,apad=whole_dur={dur},asplit[v][k];[1][k]sidechaincompress=threshold=0.03:ratio=4:release=350[m];'
         f'[v][m]amix=inputs=2:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,pan=stereo|c0=c0|c1=c0',
         '-t', str(dur), 'audio/mix.wav'], check=True)
@@ -110,7 +115,7 @@ if __name__ == '__main__':
     audio()
     p = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}', '-r', str(FPS), '-i', '-',
         '-i', 'audio/mix.wav', '-c:v', 'libx264', '-preset', 'slow', '-crf', '18', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k',
-        '-movflags', '+faststart', '-shortest', 'out/bottle-projector.mp4'], stdin=subprocess.PIPE)
+        '-movflags', '+faststart', '-shortest', OUT], stdin=subprocess.PIPE)
     for f in range(N): p.stdin.write(finish(f).tobytes())
     p.stdin.close(); assert p.wait() == 0
     print('done')
