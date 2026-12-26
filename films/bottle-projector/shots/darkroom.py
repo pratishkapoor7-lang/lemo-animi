@@ -108,15 +108,29 @@ class Room:
             _no_shadow(o)
             self.beams.append((o, scale)); self.beam_strength.append((mr, gain))
 
+        # ---- volumetric haze inside the beam (closed frustum, noisy emissive volume) ----
+        vm = bpy.data.materials.new('haze'); nt = vm.node_tree; nt.nodes.clear()
+        out = nt.nodes.new('ShaderNodeOutputMaterial'); em = nt.nodes.new('ShaderNodeEmission')
+        em.inputs['Color'].default_value = (1.0, 0.68, 0.55, 1)
+        geo = nt.nodes.new('ShaderNodeNewGeometry'); nz = nt.nodes.new('ShaderNodeTexNoise')
+        nz.inputs['Scale'].default_value = 0.8; nz.inputs['Detail'].default_value = 3
+        nt.links.new(geo.outputs['Position'], nz.inputs['Vector'])
+        mr = nt.nodes.new('ShaderNodeMapRange'); mr.inputs['From Min'].default_value = 0.4; mr.inputs['From Max'].default_value = 0.65
+        nt.links.new(nz.outputs['Fac'], mr.inputs['Value']); nt.links.new(mr.outputs[0], em.inputs['Strength'])
+        nt.links.new(em.outputs[0], out.inputs['Volume'])
+        faces = [(0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7), (3, 2, 1, 0), (4, 5, 6, 7)]
+        self.haze = lib.mesh_obj('haze', [(0, 0, 0)] * 8, faces, vm, False); _no_shadow(self.haze)
+        self.haze_mr = mr
+
         # ---- dust in the beam ----
         self.dust_m = lib.emission('dust', (1.0, 0.8, 0.65), 0.6)
         import bmesh
         me = bpy.data.meshes.new('mote'); bm = bmesh.new(); bmesh.ops.create_icosphere(bm, subdivisions=1, radius=1.0); bm.to_mesh(me); bm.free()
         me.materials.append(self.dust_m)
         r = random.Random(11); self.dust = []
-        for i in range(70):
+        for i in range(420):
             o = bpy.data.objects.new('mote', me); lib.link(o); _no_shadow(o)
-            self.dust.append((o, r.uniform(0.08, 0.85), r.uniform(-0.45, 0.45), r.uniform(-0.45, 0.45), r.uniform(0, 6.28), r.uniform(0.006, 0.016)))
+            self.dust.append((o, r.uniform(0.08, 0.85), r.uniform(-0.45, 0.45), r.uniform(-0.45, 0.45), r.uniform(0, 6.28), r.uniform(0.003, 0.012)))
 
         # ---- lights ----
         self.key = lib.area((-6, 6, 8), 0, 3.0, (1.0, 0.82, 0.62), (0, -2, 1.5))
@@ -166,6 +180,12 @@ class Room:
             k = 0.06 * gain * beam
             mr.inputs['To Min'].default_value = k * 1.5; mr.inputs['To Max'].default_value = k * 0.22
             o.hide_render = o.hide_viewport = beam <= 0.002
+
+        near = [start + side * (0.5 * sx) + Vector((0, 0, 0.5 * sz)) for sx, sz in ((1, 1), (-1, 1), (-1, -1), (1, -1))]
+        far = [Vector((px + sx * hw * 0.95, WALL_Y + 0.1, PIC_Z + sz * hh * 0.95)) for sx, sz in ((1, 1), (-1, 1), (-1, -1), (1, -1))]
+        for v, p in zip(self.haze.data.vertices, near + far): v.co = p
+        self.haze.data.update(); self.haze_mr.inputs['To Max'].default_value = 0.055 * beam
+        self.haze.hide_render = self.haze.hide_viewport = beam <= 0.05
 
         for o, v, u, w, ph, size in self.dust:
             v2 = (v + 0.012 * t) % 0.86 + 0.06

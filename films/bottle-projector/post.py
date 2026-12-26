@@ -16,7 +16,7 @@ EN = '--english' in sys.argv
 if EN: sys.argv.remove('--english')
 words = json.load(open('audio/words.json' if EN else 'audio/words_hinglish.json'))
 VO = 'audio/vo.mp3' if EN else 'audio/vo_hinglish.wav'
-OUT = 'out/bottle-projector.mp4' if EN else 'out/bottle-projector-hinglish.mp4'
+OUT = 'out/bottle-projector.mp4' if EN else 'out/bottle-projector-hinglish-fx.mp4'
 
 def phrases():
     out, cur = [], []
@@ -59,10 +59,28 @@ def overlay(im, t):
                 d.text((x, y), w[0].upper(), font=font, fill=AMBER if on else (255, 255, 255), anchor='lm', stroke_width=5, stroke_fill=(12, 10, 8)); x += wd + gap
     return Image.alpha_composite(im.convert('RGBA'), layer).convert('RGB')
 
+FRAMES = os.environ.get('FRAMES', 'renders/frames')      # other frame folder / output name: env overrides
+OUT = os.environ.get('OUT', OUT)
+
+def bloom_grade(im):
+    """Glow around bright emitters, then a gentle filmic grade (S-curve, teal shadows, warm highlights, vignette)."""
+    a = np.asarray(im, np.float32) / 255
+    hot = np.clip((a.max(axis=2, keepdims=True) - 0.72) / 0.28, 0, 1) * a
+    small = Image.fromarray((hot * 255).astype(np.uint8)).resize((W // 4, H // 4), Image.BILINEAR)
+    glow = sum(np.asarray(small.filter(ImageFilter.GaussianBlur(r)).resize((W, H), Image.BILINEAR), np.float32) for r in (4, 14, 34)) / (3 * 255)
+    a = 1 - (1 - a) * (1 - np.clip(glow * 0.85, 0, 1))
+    a = a + 0.22 * (a * a * (3 - 2 * a) - a)
+    lum = a @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    lo = ((1 - lum) ** 2)[..., None]; hi = (lum ** 2)[..., None]
+    a += lo * np.array([-0.022, 0.004, 0.028], np.float32) + hi * np.array([0.028, 0.008, -0.022], np.float32)
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    a *= (1 - 0.22 * np.clip(((xx / W - 0.5) ** 2 + (yy / H - 0.5) ** 2) * 2.2 - 0.15, 0, 1))[..., None]
+    return Image.fromarray((np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8))
+
 def finish(f):
-    im = Image.open(f'renders/frames/{f:05d}.png').convert('RGB').resize((W, H), Image.LANCZOS)
+    im = Image.open(f'{FRAMES}/{f:05d}.png').convert('RGB').resize((W, H), Image.LANCZOS)
     im = im.filter(ImageFilter.UnsharpMask(1.6, 55, 2))
-    return overlay(im, f / FPS)
+    return overlay(bloom_grade(im), f / FPS)
 
 def audio():
     SR = 48000; dur = N / FPS; n = int(dur * SR); rng = np.random.default_rng(1)
@@ -110,7 +128,7 @@ if __name__ == '__main__':
     if '--frames-only' in sys.argv:
         for t in map(float, sys.argv[2:]): finish(int(t * FPS)).save(f'renders/stills/post_{t:.2f}.jpg', quality=90)
         sys.exit()
-    missing = [f for f in range(N) if not os.path.exists(f'renders/frames/{f:05d}.png')]
+    missing = [f for f in range(N) if not os.path.exists(f'{FRAMES}/{f:05d}.png')]
     if missing: sys.exit(f'missing {len(missing)} frames, first {missing[:5]}')
     audio()
     p = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}', '-r', str(FPS), '-i', '-',

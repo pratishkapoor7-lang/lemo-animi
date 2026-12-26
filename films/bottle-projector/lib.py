@@ -88,9 +88,14 @@ def noisy(name, c1, c2, scale=(1, 1, 1), noise=4.0, rough=0.6, bump=0.0, coat=0.
     e[0].position = 0.35; e[0].color = (*c1, 1); e[1].position = 0.65; e[1].color = (*c2, 1)
     nt.links.new(tc.outputs['Object'], mp.inputs['Vector']); nt.links.new(mp.outputs[0], nz.inputs['Vector'])
     nt.links.new(nz.outputs['Fac'], cr.inputs['Fac']); nt.links.new(cr.outputs[0], b.inputs['Base Color'])
-    if bump:
-        bp = nt.nodes.new('ShaderNodeBump'); bp.inputs['Strength'].default_value = bump; bp.inputs['Distance'].default_value = 0.05
-        nt.links.new(nz.outputs['Fac'], bp.inputs['Height']); nt.links.new(bp.outputs[0], b.inputs['Normal'])
+    fine = nt.nodes.new('ShaderNodeTexNoise'); fine.inputs['Scale'].default_value = noise * 7; fine.inputs['Detail'].default_value = 8
+    nt.links.new(mp.outputs[0], fine.inputs['Vector'])
+    bp = nt.nodes.new('ShaderNodeBump'); bp.inputs['Strength'].default_value = max(bump, 0.12); bp.inputs['Distance'].default_value = 0.035
+    nt.links.new(fine.outputs['Fac'], bp.inputs['Height']); nt.links.new(bp.outputs[0], b.inputs['Normal'])
+    rr = nt.nodes.new('ShaderNodeMapRange')
+    rr.inputs['From Min'].default_value = 0.3; rr.inputs['From Max'].default_value = 0.7
+    rr.inputs['To Min'].default_value = max(rough - 0.12, 0.05); rr.inputs['To Max'].default_value = min(rough + 0.12, 1.0)
+    nt.links.new(fine.outputs['Fac'], rr.inputs['Value']); nt.links.new(rr.outputs[0], b.inputs['Roughness'])
     return m
 
 def cardboard(name="card", k=1.0):
@@ -202,7 +207,7 @@ def studio_lights(dim=1.0):
 
 # ---------- the workshop set (shared by every lit shot) ----------
 def bench():
-    wood = noisy('benchwood', tuple(v*0.7 for v in PALETTE['bench']), tuple(v*1.2 for v in PALETTE['bench']), scale=(1.0, 14, 14), noise=1.6, rough=0.38, coat=0.15)
+    wood = noisy('benchwood', tuple(v*0.7 for v in PALETTE['bench']), tuple(v*1.2 for v in PALETTE['bench']), scale=(1.0, 14, 14), noise=1.6, rough=0.24, coat=0.45)
     return box('bench', (30, 36, 0.5), (0, -12.5, -0.25), wood, 0.04)
 
 def workshop(with_bench=True):
