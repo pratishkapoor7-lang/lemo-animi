@@ -19,7 +19,7 @@ del xx, yy
 def counter(a, f):
     t = f / FPS; n = int(counts[f])
     heat = float(np.clip((n - 1400) / 1300, 0, 1))
-    col = np.array([240, 240, 248]) * (1 - heat) + np.array([255, 74, 56]) * heat
+    col = np.array([246, 232, 196]) * (1 - heat) + np.array([255, 74, 56]) * heat
     layer = Image.new('RGB', (OW, OH)); d = ImageDraw.Draw(layer)
     d.text((CX * K, 188 * K), f'{n:,}', font=BIG, fill=tuple(int(v) for v in col), anchor='mm')
     d.text((CX * K, 264 * K), 'LIMIT 3,000', font=SMALL, fill=tuple(int(v) for v in (col * 0.5)), anchor='mm')
