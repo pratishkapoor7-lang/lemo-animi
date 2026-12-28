@@ -239,7 +239,7 @@ def audio(events):
     x[:, 0] += 0.14 * swoosh * (1 - 0.6 * pan) * (t < BURST); x[:, 1] += 0.14 * swoosh * (1 + 0.6 * pan) * (t < BURST)
     scale = [220.0, 261.6, 293.7, 329.6, 392.0, 440.0, 523.3, 587.3, 659.3, 784.0, 880.0]
     for k, (tc, c) in enumerate(events):
-        add(tc - 0.02, 0.55 * noise(0.45, 20, 320) * np.exp(-np.arange(int(0.45 * SR)) / SR / 0.09) + 0.5 * tone(62, 0.6, 0.16))
+        add(tc - 0.02, 0.55 * noise(0.6, 20, 320) * np.exp(-np.arange(int(0.6 * SR)) / SR / 0.09) + 0.5 * tone(62, 0.6, 0.16))
         add(tc, 0.16 * tone(scale[k % 11] * 2, 1.2, 0.35, (1, .4, .15)))
         for j in range(int(min(46, 4 + c / 90))):                   # a shower of tiny chimes as dots are born
             add(tc + rng.uniform(0, 0.55) ** 1.5, 0.045 * tone(scale[int(rng.integers(0, 11))] * 4, 0.12, 0.028), float(rng.uniform(-0.8, 0.8)))
