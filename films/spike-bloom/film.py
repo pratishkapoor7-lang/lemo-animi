@@ -18,14 +18,24 @@ COUNTS = [4, 14, 30, 55, 120, 220, 340, 520, 800, 1150, 1600, 2150, 2750, 3400, 
 COLS = np.array([(1.0, 0.05, 0.55), (0.45, 1.0, 0.08)], f32)        # pink, green
 def wrap(a): return (a + np.pi) % TAU - np.pi
 def smooth(x): x = np.clip(x, 0, 1); return x * x * (3 - 2 * x)
+# The two levers swing in OPPOSITE directions from one meeting point to the next, together covering the whole circle,
+# so every dot they can reach is herded to where they meet and gets pinched there.
+KNOTS = [-0.9] + CLAPS + [DUR + 1.2]
+TRAVEL = np.random.default_rng(7).uniform(0.38, 0.62, len(KNOTS)) * TAU
+MEET = 1.3 + np.concatenate([[0], np.cumsum(TRAVEL)])
+def swing(t):
+    i = int(np.clip(np.searchsorted(KNOTS, t) - 1, 0, len(KNOTS) - 2)); a, b = KNOTS[i], KNOTS[i + 1]
+    u = float(np.clip((t - a) / (b - a), 0, 1))
+    return i, 0.45 * u + 0.55 * u * u * (3 - 2 * u)
+def spikes(t):
+    i, s = swing(t)
+    return (MEET[i] + s * TRAVEL[i] + 0.025, MEET[i] - s * (TAU - TRAVEL[i]) - 0.025)
 def gap(t):
-    """Angle between the two spikes; nearly zero at each clap."""
-    ks = [-0.9] + CLAPS + [DUR + 1.0]
-    i = max(0, np.searchsorted(ks, t) - 1); a, b = ks[i], ks[i + 1]
-    s = np.sin(np.pi * np.clip((t - a) / (b - a), 0, 1))
-    return 0.05 + 2.25 * s ** 0.75
-def mid(t): return 1.15 + 2.35 * t + 0.55 * np.sin(0.9 * t)
-def spikes(t): m, g = mid(t), gap(t); return (m - g / 2, m + g / 2)
+    s = swing(t)[1]
+    return 0.05 + TAU * min(s, 1 - s)
+def mid(t):
+    i, s = swing(t)
+    return MEET[i] if s < 0.5 else MEET[i + 1]
 def shape(th, t):
     """Ring radius by angle: round at first, then stretched, wobbling and bulging where the spikes push."""
     s = smooth((t - 14) / 24)
@@ -40,6 +50,7 @@ def simulate():
     rng = np.random.default_rng(11)
     pos = np.array([[-260.0, 150.0]]); vel = np.array([[150.0, -60.0]]); col = np.array([0])
     frames, events, clap, colour = [], [], 0, 0
+    hit = np.full((2, 1), -9.0)                                     # when each lever last struck each dot
     SUB = 6; dt = 1 / (FPS * SUB); burst = False
     for f in range(N):
         t = f / FPS
@@ -49,22 +60,30 @@ def simulate():
         if t >= BURST and not burst:
             burst = True; d = pos / (np.linalg.norm(pos, axis=1, keepdims=True) + 1e-6)
             vel = d * rng.uniform(300, 1500, (len(pos), 1)) + rng.normal(0, 140, pos.shape)
-        if clap < len(CLAPS) and t >= CLAPS[clap] and not burst:
+        # dots multiply only where BOTH levers have just struck them (pinched at a clap)
+        if clap < len(CLAPS) and t >= CLAPS[clap] + 0.07 and not burst:
+            tc = CLAPS[clap]
             colour = 1 if clap in (1, 3, 5, 6, 8, 10, 11, 13, 15, 17) else 0
-            m = mid(CLAPS[clap]); th = np.arctan2(pos[:, 1], pos[:, 0])
-            caught = np.where(np.abs(wrap(th - m)) < 0.55)[0]
-            need = COUNTS[clap] - len(pos)
-            a = m + rng.normal(0, 0.09, need); rr = R * np.sqrt(rng.uniform(0.04, 0.9, need))
-            new = np.stack([rr * np.cos(a), rr * np.sin(a)], 1)
-            side = rng.choice([-1.0, 1.0], need)
-            nv = np.stack([-np.sin(a), np.cos(a)], 1) * (side * rng.uniform(40, 620, need))[:, None] + rng.normal(0, 130, (need, 2))
-            col[caught] = colour
-            pos = np.vstack([pos, new]); vel = np.vstack([vel, nv]); col = np.concatenate([col, np.full(need, colour)])
-            events.append((CLAPS[clap], len(pos))); clap += 1
+            caught = np.where((hit[0] > tc - 0.22) & (hit[1] > tc - 0.22))[0]
+            need = min(max(COUNTS[clap] - len(pos), 0), 14 * len(caught))
+            if need:
+                par = caught[rng.permutation(need) % len(caught)]
+                a = np.arctan2(pos[par, 1], pos[par, 0])
+                radial = np.stack([np.cos(a), np.sin(a)], 1); tang = np.stack([-np.sin(a), np.cos(a)], 1)
+                nv = (tang * (rng.choice([-1.0, 1.0], need) * rng.uniform(60, 520, need))[:, None]
+                      + radial * rng.uniform(-650, 120, need)[:, None] + rng.normal(0, 90, (need, 2)))
+                col[caught] = colour
+                pos = np.vstack([pos, pos[par] + rng.normal(0, 5.0, (need, 2))]); vel = np.vstack([vel, nv])
+                col = np.concatenate([col, np.full(need, colour)]); hit = np.hstack([hit, np.full((2, need), -9.0)])
+            print(f'clap {tc}s: {len(caught)} pinched, {len(pos)} dots', flush=True)
+            events.append((tc, len(pos))); clap += 1
         n = len(pos); br = ball_r(n)
         for s in range(SUB):
             ts = t + s * dt
-            if not burst: vel *= 1 - 0.55 * dt; vel += rng.normal(0, 26, vel.shape)
+            if not burst:
+                vel *= 1 - 0.55 * dt; vel += rng.normal(0, 26, vel.shape)
+                d0 = np.linalg.norm(pos, axis=1)[:, None] + 1e-6
+                vel += pos / d0 * np.clip((0.6 * R - d0) / (0.6 * R), 0, 1) * 520 * dt
             pos += vel * dt
             if burst: continue
             if n > 1:
@@ -83,6 +102,7 @@ def simulate():
                 swept = ((rr > TIP * R) & (((move > 0) & (rel >= 0) & (rel < move + half)) | ((move < 0) & (rel <= 0) & (rel > move - half))
                          | (np.abs(now) < half)))
                 if swept.any():
+                    hit[k, swept] = ts
                     sd = np.sign(move) if abs(move) > 1e-6 else 1.0
                     th[swept] = a1 + sd * half[swept]
                     tang = np.stack([-np.sin(th[swept]), np.cos(th[swept])], 1)
@@ -233,7 +253,7 @@ def audio(events):
         m = int(d * SR); X = np.fft.rfft(rng.standard_normal(m)); fr = np.fft.rfftfreq(m, 1 / SR)
         X *= 1 / (1 + (fr / hi) ** 4) * (1 - 1 / (1 + (fr / lo) ** 4)); s = np.fft.irfft(X, m); return s / (np.abs(s).max() + 1e-9)
     t = np.arange(n) / SR
-    speed = np.array([abs(spikes(a + 0.01)[0] - spikes(a)[0]) + abs(spikes(a + 0.01)[1] - spikes(a)[1]) for a in np.arange(0, DUR, 0.02)])
+    speed = np.array([sum(abs(wrap(p - q)) for p, q in zip(spikes(a + 0.01), spikes(a))) for a in np.arange(0, DUR, 0.02)])
     swoosh = noise(DUR, 250, 1600)[:n] * np.interp(t, np.arange(len(speed)) * 0.02, speed / speed.max()) ** 2
     pan = np.cos(1.15 + 2.35 * t)
     x[:, 0] += 0.14 * swoosh * (1 - 0.6 * pan) * (t < BURST); x[:, 1] += 0.14 * swoosh * (1 + 0.6 * pan) * (t < BURST)

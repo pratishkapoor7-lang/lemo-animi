@@ -4,34 +4,25 @@ from scipy.spatial import cKDTree
 from common import *
 rng = np.random.default_rng(5)
 SUB = 8; dt = 1 / (FPS * SUB); G = 560.0
-pos = np.array([[-6.0, 215.0]]); vel = np.array([[25.0, 0.0]]); col = np.array([-1])
+pos = np.array([[-6.0, 40.0]]); vel = np.array([[140.0, 0.0]]); col = np.array([-1])
 P, V, C, counts = [], [], [], []
 spawns = []                                   # (time, count) for the soundtrack
 burst = False
+last_split = np.full(1, -9.0); first = False
 for f in range(N):
     t = f / FPS
     if t >= RESET:                             # loop back to the opening state
         k = max(0.0, (DUR - t))
-        P.append(np.array([[-6.0 - 25 * k, 215 - 0.5 * G * k * k]])); V.append(np.array([[25.0, G * k]])); C.append(np.array([-1])); counts.append(1); continue
+        P.append(np.array([[-6.0 - 140 * k, 40.0]])); V.append(np.array([[140.0, 0.0]])); C.append(np.array([-1])); counts.append(1); continue
     if t >= BURST and not burst:
         burst = True
         d = pos / (np.linalg.norm(pos, axis=1, keepdims=True) + 1e-6)
         vel = d * rng.uniform(250, 900, (len(pos), 1)) + rng.normal(0, 90, pos.shape)
-    n = len(pos); need = (target(t) - n) if not burst else 0
-    if need > 0:                               # balls split: children start beside a parent and fly off at an angle
-        edge = np.linalg.norm(pos, axis=1)
-        w = 1 + 6 * (edge > R - 30); w = w / w.sum()
-        par = rng.choice(n, need, p=w)
-        a = rng.uniform(-1.1, 1.1, need); ca, sa = np.cos(a), np.sin(a)
-        pv = vel[par]
-        nv = np.stack([ca * pv[:, 0] - sa * pv[:, 1], sa * pv[:, 0] + ca * pv[:, 1]], 1) + rng.normal(0, 60, (need, 2))
-        pos = np.vstack([pos, pos[par] + rng.normal(0, 3.0, (need, 2))]); vel = np.vstack([vel, nv])
-        col = np.concatenate([col, rng.integers(0, len(PALETTE), need)])
-        spawns.append((t, len(pos)))
+    struck = np.zeros(len(pos), bool)
     n = len(pos); r = radius(n)
     for s in range(SUB):
         ts = t + s * dt
-        if not burst: vel[:, 1] -= G / (1 + n / 90) * dt          # crowds feel less gravity, so they fill the ring
+        if not burst: vel[:, 1] -= G * min((n - 1) / 300, 1) / (1 + n / 90) * dt          # crowds feel less gravity, so they fill the ring
         pos += vel * dt
         if not burst and n > 1:
             pairs = cKDTree(pos).query_pairs(2 * r, output_type='ndarray')
@@ -49,8 +40,8 @@ for f in range(N):
         for side in (-1, 1):
             x = pos[:, 0] * side                                  # mirrored so the slab spans [g, g+PW]
             hit = (x > g - r) & (x < g + PW + r) & (np.abs(pos[:, 1]) < PH / 2 + r)
-            if hit.any():
-                idx = np.where(hit)[0]; xi = x[idx]; yi = pos[idx, 1]
+            if hit.any() and not burst:
+                idx = np.where(hit)[0]; struck[idx] = True; xi = x[idx]; yi = pos[idx, 1]
                 pin, pout, py = xi - (g - r), (g + PW + r) - xi, PH / 2 + r - np.abs(yi)
                 inner = (pin <= pout) & ((pin <= py) | (g < 3 * r))
                 outer = (pout < pin) & (pout <= py)
@@ -71,6 +62,21 @@ for f in range(N):
         sp = np.linalg.norm(vel, axis=1)
         vel *= np.where(sp < 300, 1.03, 0.985)[:, None]
         vel += rng.normal(0, 26, vel.shape)
+    # balls multiply only when a piston has just struck them
+    if struck.any():
+        first = first or (half_gap(t) < 26)                  # the first split waits for the first clap
+        par = np.where(struck & (t - last_split >= 0.6))[0]
+        need = target(t) - len(pos)
+        if first and need > 0 and len(par):
+            need = min(need, 4 * len(par))
+            chosen = rng.permutation(par)[:need] if len(par) > need else par
+            par2 = chosen[np.arange(need) % len(chosen)]
+            a = rng.uniform(-1.2, 1.2, need); ca, sa = np.cos(a), np.sin(a); pv = vel[par2]
+            nv = np.stack([ca * pv[:, 0] - sa * pv[:, 1], sa * pv[:, 0] + ca * pv[:, 1]], 1) + rng.normal(0, 90, (need, 2))
+            last_split[chosen] = t
+            pos = np.vstack([pos, pos[par2] + rng.normal(0, 3.0, (need, 2))]); vel = np.vstack([vel, nv])
+            col = np.concatenate([col, rng.integers(0, len(PALETTE), need)]); last_split = np.concatenate([last_split, np.full(need, t)])
+            spawns.append((t, len(pos)))
     if n == 1 and not burst and np.linalg.norm(vel[0]) < 330: vel[0] *= 1.01      # a lone ball keeps bouncing
     P.append(pos.copy()); V.append(vel.copy()); C.append(col.copy()); counts.append(min(len(pos), LIMIT))
     if f % 300 == 0: print(f'frame {f}/{N} balls {len(pos)}', flush=True)
@@ -78,3 +84,4 @@ off = np.cumsum([0] + [len(p) for p in P])
 np.savez_compressed('renders/sim.npz', off=off, pos=np.vstack(P).astype(np.float32), vel=np.vstack(V).astype(np.float32),
                     col=np.concatenate(C).astype(np.int8), counts=np.array(counts), spawns=np.array(spawns))
 print('done, max balls', max(counts))
+print('count/target', [(t, counts[int(t*FPS)], target(t)) for t in (5, 11, 17, 25, 35, 45, 55, 59)])
