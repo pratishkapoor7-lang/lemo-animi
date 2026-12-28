@@ -42,7 +42,7 @@ TIP = 0.40                                                           # spike tip
 # speed, and a dot splits in two only when it is pinched between both levers.
 # dots in the ring after each collapse, following how the reference fills
 AFTER = [4, 8, 12, 14, 22, 34, 90, 200, 340, 560, 850, 1200, 1700, 2300, 3000, 3700, 4400, 5000, 5500, 5900, 6100, 6200, 6300]
-ITER = 3
+ITER = 5
 E_DOT, E_RING, E_LEVER = 0.9, 0.85, 0.5
 EVENTS = []
 START = [[r * float(np.cos(mid(CLAPS[0]))), r * float(np.sin(mid(CLAPS[0])))] for r in (210, 320)]   # a pink and a green ball
@@ -52,7 +52,7 @@ def simulate():
     hit = np.full((2, 2), -9.0); born = np.full(2, -9.0)
     mem = np.full(NODES, R); memv = np.zeros(NODES); press = 1.0
     frames = []; SUB = 6; dt = 1 / (FPS * SUB); burst = False
-    for f in range(N):
+    for f in range(int(float(os.environ.get('END', DUR)) * FPS)):
         t = f / FPS
         if t >= RESET:
             k = DUR - t; MEM[f] = R
@@ -92,7 +92,7 @@ def simulate():
             for k, (a0, a1) in enumerate(zip(spikes(ts - dt), spikes(ts))):
                 half = (br + 1 + 13 * np.clip((rr / R - TIP) / (1 - TIP), 0, 1)) / np.maximum(rr, 1)
                 move = wrap(a1 - a0); rel = wrap(th - a0); sd = np.sign(move)
-                idx = np.where(((sd * rel >= 0) & (sd * rel < abs(move) + half)) | (np.abs(wrap(th - a1)) < half))[0]
+                idx = np.where((((sd * rel >= 0) & (sd * rel < abs(move) + half)) | (np.abs(wrap(th - a1)) < half)) & (rr > TIP * R))[0]     # only the silver cones are solid
                 if not len(idx): continue
                 th[idx] = a1 + sd * half[idx]
                 tang = np.stack([-np.sin(th[idx]), np.cos(th[idx])], 1)
