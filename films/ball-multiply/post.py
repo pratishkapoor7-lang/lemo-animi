@@ -43,39 +43,8 @@ def finish(f):
     return (np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8)
 
 def audio():
-    SR = 48000; n = int(DUR * SR); x = np.zeros(n); rng = np.random.default_rng(3)
-    def add(t, s):
-        i = int(t * SR); s = s[:max(0, n - i)]; x[i:i + len(s)] += s
-    def tone(f, d, dec, harm=(1, .3, .1)):
-        t = np.arange(int(d * SR)) / SR
-        return sum(a * np.sin(2 * np.pi * f * (k + 1) * t) for k, a in enumerate(harm)) * np.minimum(1, t / 0.003) * np.exp(-t / dec)
-    def noise(d, cutoff, dec):
-        X = np.fft.rfft(rng.standard_normal(int(d * SR))); fr = np.fft.rfftfreq(int(d * SR), 1 / SR)
-        s = np.fft.irfft(X / (1 + (fr / cutoff) ** 4), int(d * SR)); s /= np.abs(s).max() + 1e-9
-        return s * np.exp(-np.arange(len(s)) / SR / dec)
-    scale = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.7, 1318.5, 1568.0, 1760.0]
-    last = -1.0
-    for t, c in spawns:                                   # a marimba plink as balls split, at most 14 a second
-        if t - last < 0.07: continue
-        last = t; i = int(np.interp(np.log(c), [0, np.log(3000)], [0, len(scale) - 1]))
-        add(t, 0.20 * tone(scale[max(0, i - int(rng.integers(0, 3)))], 0.35, 0.09))
-    bounce = 0.0
-    off, V = D['off'], D['vel']
-    for f in range(1, int(8 * FPS)):                       # the lone ball's taps against the ring
-        if counts[f] == 1 and np.linalg.norm(V[off[f]] - V[off[f - 1]]) > 120 and f / FPS - bounce > 0.2:
-            bounce = f / FPS; add(bounce, 0.3 * tone(392, 0.5, 0.12))
-    for c in CLAPS:                                        # pistons closing
-        if c < BURST: add(c - 0.03, 0.7 * noise(0.5, 260, 0.09) + 0.5 * tone(70, 0.5, 0.14, (1, .2))); add(c, 0.18 * noise(0.2, 3500, 0.03))
-    t = np.arange(n) / SR
-    rise = np.clip((t - 38) / (BURST - 38), 0, 1) * (t < BURST)
-    x += 0.16 * rise ** 2 * np.sin(2 * np.pi * np.cumsum(55 + 110 * rise ** 2) / SR) + 0.03 * np.sin(2 * np.pi * 55 * t) * (t < BURST)
-    add(BURST, 0.95 * noise(1.6, 900, 0.35) + 0.8 * tone(48, 1.6, 0.5, (1, .15)))
-    add(RESET + 0.1, 0.25 * tone(1046.5, 0.6, 0.2))
-    x = np.tanh(x * 1.1)
-    with wave.open('audio/raw.wav', 'wb') as w:
-        w.setnchannels(1); w.setsampwidth(2); w.setframerate(SR); w.writeframes((x * 30000).astype('<i2').tobytes())
-    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', 'audio/raw.wav', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,pan=stereo|c0=c0|c1=c0',
-                    'audio/mix.wav'], check=True)
+    sys.path.insert(0, '../shared'); import asmr
+    asmr.make(D['events'], DUR, 'audio/mix.wav')
 
 if __name__ == '__main__':
     if '--still' in sys.argv:

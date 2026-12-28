@@ -6,6 +6,9 @@ from multiprocessing import Pool
 import numpy as np
 from scipy.spatial import cKDTree
 from PIL import Image, ImageDraw, ImageFilter
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'shared'))
+import asmr
+from asmr import strongest
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 W, H, FPS, DUR = 1080, 1920, 30, 44.1
 N = int(DUR * FPS)
@@ -13,111 +16,112 @@ CX, CY, R = 540.0, 930.0, 465.0
 BURST, RESET = 42.0, 43.4
 TAU = 2 * np.pi
 f32 = np.float32
-CLAPS = [2.2, 5.1, 7.9, 10.6, 13.1, 15.4, 17.7, 19.9, 22.1, 24.2, 26.3, 28.3, 30.3, 32.3, 34.2, 36.1, 38.0, 39.8, 41.4]
-COUNTS = [4, 14, 30, 55, 120, 220, 340, 520, 800, 1150, 1600, 2150, 2750, 3400, 4000, 4600, 5200, 5800, 6300]
 COLS = np.array([(1.0, 0.05, 0.55), (0.45, 1.0, 0.08)], f32)        # pink, green
 def wrap(a): return (a + np.pi) % TAU - np.pi
 def smooth(x): x = np.clip(x, 0, 1); return x * x * (3 - 2 * x)
-# The two levers swing in OPPOSITE directions from one meeting point to the next, together covering the whole circle,
-# so every dot they can reach is herded to where they meet and gets pinched there.
-KNOTS = [-0.9] + CLAPS + [DUR + 1.2]
-TRAVEL = np.random.default_rng(7).uniform(0.38, 0.62, len(KNOTS)) * TAU
-MEET = 1.3 + np.concatenate([[0], np.cumsum(TRAVEL)])
-def swing(t):
-    i = int(np.clip(np.searchsorted(KNOTS, t) - 1, 0, len(KNOTS) - 2)); a, b = KNOTS[i], KNOTS[i + 1]
-    u = float(np.clip((t - a) / (b - a), 0, 1))
-    return i, 0.45 * u + 0.55 * u * u * (3 - 2 * u)
-def spikes(t):
-    i, s = swing(t)
-    return (MEET[i] + s * TRAVEL[i] + 0.025, MEET[i] - s * (TAU - TRAVEL[i]) - 0.025)
-def gap(t):
-    s = swing(t)[1]
-    return 0.05 + TAU * min(s, 1 - s)
-def mid(t):
-    i, s = swing(t)
-    return MEET[i] if s < 0.5 else MEET[i + 1]
+# Measured from the reference: each lever turns at a constant speed, in opposite directions, crossing every 1.48 s.
+def spikes(t): return (np.radians(67 - 154.5 * t), np.radians(221 + 89 * t))
+CLAPS = [float((-154 + 360 * k) / 243.5) for k in range(1, 29)]
+def gap(t): a, b = spikes(t); return float(abs(wrap(a - b)))
+def mid(t): a, b = spikes(t); return float(b + wrap(a - b) / 2)
+# The ring is an elastic membrane: the pressure of the dots inside stretches it, and every hit dents it.
+NODES = 120
+PHI = np.arange(NODES) * TAU / NODES
+MEM = np.zeros((N, NODES), f32)
+def stretch(n):
+    p = float(smooth((n - 500) / 5500))
+    return 1 + p * (0.40 * np.sin(PHI) ** 2 - 0.09 * np.cos(PHI) ** 2)
 def shape(th, t):
-    """Ring radius by angle: round at first, then stretched, wobbling and bulging where the spikes push."""
-    s = smooth((t - 14) / 24)
-    r = 1 - 0.13 * s * np.cos(2 * th) + 0.025 * s * np.sin(3 * th + 2.1 * t) + 0.015 * s * np.sin(5 * th - 3.3 * t)
-    for a in spikes(t): r = r + 0.11 * s * np.exp(-(wrap(th - a) / 0.16) ** 2)
-    return R * r * (1 + 0.02 * s * np.sin(7 * t))
+    f = int(np.clip(round(float(t) * FPS), 0, N - 1))
+    return np.interp(np.mod(th, TAU), PHI, MEM[f], period=TAU)
 def ball_r(n): return float(np.clip(R * np.sqrt(0.55 / max(n, 1)), 4.0, 11.0))
 TIP = 0.40                                                           # spike tip, as a fraction of R
 
 # ---------- simulation ----------
+# No gravity (measured). Equal-mass collisions conserve momentum, air drag slows fast dots, levers push with their real
+# speed, and a dot splits in two only when it is pinched between both levers.
+COOL = float(os.environ.get('COOL', 3.0))
+E_DOT, E_RING, E_LEVER = 0.9, 0.85, 0.5
+EVENTS = []
 def simulate():
     rng = np.random.default_rng(11)
-    pos = np.array([[-260.0, 150.0]]); vel = np.array([[150.0, -60.0]]); col = np.array([0])
-    frames, events, clap, colour = [], [], 0, 0
-    hit = np.full((2, 1), -9.0)                                     # when each lever last struck each dot
-    SUB = 6; dt = 1 / (FPS * SUB); burst = False
+    pos = np.array([[-260.0, 150.0]]); vel = np.array([[66.0, -20.0]]); col = np.array([0])
+    hit = np.full((2, 1), -9.0); born = np.full(1, -9.0)
+    mem = np.full(NODES, R); memv = np.zeros(NODES); press = 1.0
+    frames = []; SUB = 9; dt = 1 / (FPS * SUB); burst = False
     for f in range(N):
         t = f / FPS
         if t >= RESET:
-            k = DUR - t
-            frames.append((np.array([[-260.0 - 150 * k, 150.0 + 60 * k]], f32), np.array([[150.0, -60.0]], f32), np.array([0], np.int8))); continue
-        if t >= BURST and not burst:
-            burst = True; d = pos / (np.linalg.norm(pos, axis=1, keepdims=True) + 1e-6)
-            vel = d * rng.uniform(300, 1500, (len(pos), 1)) + rng.normal(0, 140, pos.shape)
-        # dots multiply only where BOTH levers have just struck them (pinched at a clap)
-        if clap < len(CLAPS) and t >= CLAPS[clap] + 0.07 and not burst:
-            tc = CLAPS[clap]
-            colour = 1 if clap in (1, 3, 5, 6, 8, 10, 11, 13, 15, 17) else 0
-            caught = np.where((hit[0] > tc - 0.22) & (hit[1] > tc - 0.22))[0]
-            need = min(max(COUNTS[clap] - len(pos), 0), 14 * len(caught))
-            if need:
-                par = caught[rng.permutation(need) % len(caught)]
-                a = np.arctan2(pos[par, 1], pos[par, 0])
-                radial = np.stack([np.cos(a), np.sin(a)], 1); tang = np.stack([-np.sin(a), np.cos(a)], 1)
-                nv = (tang * (rng.choice([-1.0, 1.0], need) * rng.uniform(60, 520, need))[:, None]
-                      + radial * rng.uniform(-650, 120, need)[:, None] + rng.normal(0, 90, (need, 2)))
-                col[caught] = colour
-                pos = np.vstack([pos, pos[par] + rng.normal(0, 5.0, (need, 2))]); vel = np.vstack([vel, nv])
-                col = np.concatenate([col, np.full(need, colour)]); hit = np.hstack([hit, np.full((2, need), -9.0)])
-            print(f'clap {tc}s: {len(caught)} pinched, {len(pos)} dots', flush=True)
-            events.append((tc, len(pos))); clap += 1
-        n = len(pos); br = ball_r(n)
+            k = DUR - t; MEM[f] = R
+            frames.append((np.array([[-260.0 - 66 * k, 150.0 + 20 * k]], f32), np.array([[66.0, -20.0]], f32), np.array([0], np.int8))); continue
+        if t >= BURST and not burst:                       # the membrane breaks and the pressure throws the dots out
+            burst = True; vel += pos / (np.linalg.norm(pos, axis=1, keepdims=True) + 1e-6) * 800; EVENTS.append((t, 5, 1000, 0))
+        br = ball_r(len(pos))
         for s in range(SUB):
-            ts = t + s * dt
-            if not burst:
-                vel *= 1 - 0.55 * dt; vel += rng.normal(0, 26, vel.shape)
-                d0 = np.linalg.norm(pos, axis=1)[:, None] + 1e-6
-                vel += pos / d0 * np.clip((0.6 * R - d0) / (0.6 * R), 0, 1) * 520 * dt
+            ts = t + s * dt; n = len(pos)
+            sp = np.sqrt((vel * vel).sum(1)); vel[sp > 90] *= 1 - 2.1 * dt
             pos += vel * dt
             if burst: continue
             if n > 1:
                 p = cKDTree(pos).query_pairs(2 * br, output_type='ndarray')
                 if len(p):
                     i, j = p[:, 0], p[:, 1]; d = pos[j] - pos[i]; L = np.sqrt((d * d).sum(1)) + 1e-9; u = d / L[:, None]
-                    push = u * ((2 * br - L) * 0.33)[:, None]
-                    rel = ((vel[j] - vel[i]) * u).sum(1); imp = u * (np.minimum(rel, 0) * 0.45)[:, None]
+                    touching = np.bincount(i, minlength=n) + np.bincount(j, minlength=n)
+                    w = (1.0 / np.maximum(1.0, 0.5 * np.maximum(touching[i], touching[j])))[:, None]
+                    approach = -((vel[j] - vel[i]) * u).sum(1)
+                    imp = u * ((1 + E_DOT) / 2 * np.maximum(approach, 0))[:, None] * w
+                    push = u * (0.45 * (2 * br - L))[:, None] * w
                     for k in (0, 1):
+                        vel[:, k] += np.bincount(j, imp[:, k], n) - np.bincount(i, imp[:, k], n)
                         pos[:, k] += np.bincount(j, push[:, k], n) - np.bincount(i, push[:, k], n)
-                        vel[:, k] += np.bincount(i, imp[:, k], n) - np.bincount(j, imp[:, k], n)
+                    loud = approach > 140
+                    if loud.any(): strongest(EVENTS, ts, 0, approach[loud], pos[i[loud], 0], 1)
             rr = np.sqrt((pos * pos).sum(1)) + 1e-9; th = np.arctan2(pos[:, 1], pos[:, 0])
-            for k, (a0, a1) in enumerate(zip(spikes(ts - dt), spikes(ts))):          # spikes sweep dots along; none can pass through
-                half = (br + 2 + 13 * np.clip((rr / R - TIP) / (1 - TIP), 0, 1)) / np.maximum(rr, 1)
-                move = wrap(a1 - a0); rel = wrap(th - a0); now = wrap(th - a1)
-                swept = ((rr > TIP * R) & (((move > 0) & (rel >= 0) & (rel < move + half)) | ((move < 0) & (rel <= 0) & (rel > move - half))
-                         | (np.abs(now) < half)))
-                if swept.any():
-                    hit[k, swept] = ts
-                    sd = np.sign(move) if abs(move) > 1e-6 else 1.0
-                    th[swept] = a1 + sd * half[swept]
-                    tang = np.stack([-np.sin(th[swept]), np.cos(th[swept])], 1)
-                    vt = (vel[swept] * tang).sum(1); want = move / dt * rr[swept]
-                    vel[swept] += tang * (0.9 * (want - vt))[:, None] * 0.6
-            lim = shape(th, ts) - br - 2
+            for k, (a0, a1) in enumerate(zip(spikes(ts - dt), spikes(ts))):
+                half = (br + 1 + 13 * np.clip((rr / R - TIP) / (1 - TIP), 0, 1)) / np.maximum(rr, 1)
+                move = wrap(a1 - a0); rel = wrap(th - a0); sd = np.sign(move)
+                idx = np.where(((sd * rel >= 0) & (sd * rel < abs(move) + half)) | (np.abs(wrap(th - a1)) < half))[0]
+                if not len(idx): continue
+                th[idx] = a1 + sd * half[idx]
+                tang = np.stack([-np.sin(th[idx]), np.cos(th[idx])], 1)
+                vt = (vel[idx] * tang).sum(1); wall = move / dt * rr[idx]
+                into = sd * (wall - vt) > 0
+                vel[idx[into]] += tang[into] * ((1 + E_LEVER) * (wall[into] - vt[into]))[:, None]
+                new = into & (sd * (wall - vt) > 150) & (ts - hit[k, idx] > 0.1)
+                if new.any(): strongest(EVENTS, ts, 2, np.abs(wall[new]), pos[idx[new], 0], 2)
+                hit[k, idx] = ts
+            edge = np.interp(np.mod(th, TAU), PHI, mem, period=TAU)
+            lim = edge - br - 2
             out = rr > lim; rr = np.minimum(rr, lim)
             pos = np.stack([rr * np.cos(th), rr * np.sin(th)], 1)
             if out.any():
-                u = pos[out] / rr[out, None]; vn = (vel[out] * u).sum(1); vel[out] -= u * (np.maximum(vn, 0) * 1.8)[:, None]
-            sp = np.sqrt((vel * vel).sum(1)); fast = sp > 1500; vel[fast] *= (1500 / sp[fast])[:, None]
-        if n == 1 and np.linalg.norm(vel[0]) < 260: vel[0] *= 1.03
+                u = pos[out] / rr[out, None]; vn = (vel[out] * u).sum(1); vel[out] -= u * ((1 + E_RING) * np.maximum(vn, 0))[:, None]
+                loud = vn > 100
+                if loud.any(): strongest(EVENTS, ts, 1, vn[loud], pos[out, 0][loud], 1)
+                node = (np.round(np.mod(th[out], TAU) / TAU * NODES).astype(int)) % NODES        # momentum into the membrane
+                memv += np.bincount(node, np.maximum(vn, 0), NODES) * 0.06 / (1 + n / 250)
+            press += (min(n, 6300) - press) * dt / 0.8
+            lap = np.roll(mem - R * stretch(press), 1) + np.roll(mem - R * stretch(press), -1) - 2 * (mem - R * stretch(press))
+            memv += (-260 * (mem - R * stretch(press)) + 900 * lap - 7 * memv) * dt; mem += memv * dt
+            # the one rule: a dot pinched between both levers splits in two
+            both = (hit[0] > ts - 0.12) & (hit[1] > ts - 0.12) & (ts - born >= np.where(len(pos) < 4, 0.1, COOL))
+            par = np.where(both)[0][:max(0, 6300 - len(pos))]
+            if len(par):
+                a = np.arctan2(pos[par, 1], pos[par, 0]); radial = np.stack([np.cos(a), np.sin(a)], 1)
+                sep = radial * (rng.uniform(80, 420, len(par)) * rng.choice([-1.0, 1.0], len(par)))[:, None] + rng.normal(0, 40, (len(par), 2))
+                child = pos[par] + sep / (np.linalg.norm(sep, axis=1, keepdims=True) + 1e-9) * br
+                vel[par] -= sep; nv = vel[par] + 2 * sep
+                colour = int(np.clip(round((ts * 243.5 + 154) / 360), 1, 28)) % 5 in (0, 3)
+                col[par] = int(colour)
+                pos = np.vstack([pos, child]); vel = np.vstack([vel, nv]); col = np.concatenate([col, np.full(len(par), int(colour))])
+                born[par] = ts; born = np.concatenate([born, np.full(len(par), ts)]); hit = np.hstack([hit, np.full((2, len(par)), -9.0)])
+                strongest(EVENTS, ts, 3, np.full(len(par), 500.0) + rng.uniform(0, 300, len(par)), pos[par, 0], 3)
+        for c in CLAPS:
+            if t <= c < t + 1 / FPS and not burst: EVENTS.append((c, 4, 450, float(np.cos(mid(c)) * 0.6)))
+        MEM[f] = mem
         frames.append((pos.astype(f32), vel.astype(f32), col.astype(np.int8)))
-        if f % 300 == 0: print(f'sim {f}/{N} dots {len(pos)}', flush=True)
-    return frames, events
+        if f % 150 == 0: print(f'sim {f / FPS:.0f}s dots {len(pos)}', flush=True)
+    return frames
 
 # ---------- static layers ----------
 yy, xx = np.mgrid[0:H, 0:W].astype(f32)
@@ -173,7 +177,8 @@ def spike_layer(img, t):
 def draw(f):
     t = f / FPS; pos, vel, col = FR[f]; n = len(pos)
     br = ball_r(min(n, 6300)); exploding = BURST <= t < RESET
-    s = float(smooth((t - 14) / 24))
+    tv = t - DUR if t >= RESET else t                  # ring and levers in their opening state after the reset
+    s = float(smooth((tv - 14) / 24))
     x = CX + pos[:, 0].astype(float); y = CY - pos[:, 1].astype(float)
     dots = np.zeros((H, W, 3), f32)
     rgb = COLS[col.astype(int)] * (1.35 if n < 2500 else 1.05)
@@ -186,22 +191,22 @@ def draw(f):
     lum = dots.sum(axis=2, keepdims=True)
     lin = np.clip(lin + np.clip((lum - 2.2) * 0.28, 0, 0.85), 0, 1)
     # ring, smoked glass and clap light
-    edge = shape(TH, t).astype(f32)
+    edge = shape(TH, tv).astype(f32)
     img = np.zeros((H, W, 3), f32)
-    heat = float(smooth((t - 33) / 7))
+    heat = float(smooth((tv - 33) / 7))
     ringc = (np.array((0.85, 0.87, 0.92), f32) * (1 - s) + COLS[0] * s) * (1 - heat) + np.array((1.0, 0.12, 0.2), f32) * heat
     if not exploding:
         inside = np.clip(edge - RHO, 0, 1)
         glass = (0.014 + 0.007 * TEX + 0.022 * np.exp(-(((xx - CX + 190) / 210) ** 2 + ((yy - CY + 250) / 120) ** 2)))
         img += (inside * np.clip(glass, 0, 1))[..., None] * np.array((0.75, 0.8, 1.0), f32)
-    g = gap(t)
+    g = gap(tv)
     if g < 0.75 and t < BURST:                                 # light squeezed between closing spikes
         k = (1 - (g - 0.05) / 0.7) ** 2
-        near = np.abs((TH - mid(t) + np.pi) % TAU - np.pi)
+        near = np.abs((TH - mid(tv) + np.pi) % TAU - np.pi)
         wedge = np.clip((g / 2 - near) * RHO + 2, 0, 1) * np.clip((RHO - R * TIP) / 120, 0, 1) * np.clip(edge - RHO, 0, 1)
         img += (wedge * (0.85 * k) * min(1.0, 0.25 + n / 500))[..., None] * np.array((0.92, 1.0, 0.82), f32)
     img = 1 - (1 - img) * (1 - lin)
-    spike_layer(img, t)
+    spike_layer(img, tv)
     if not exploding:
         d = np.abs(RHO - edge)
         ring = np.clip(1.6 + 2.6 * s - d, 0, 1)[..., None]
@@ -241,45 +246,16 @@ def draw(f):
     if BURST <= t < BURST + 0.3: a = a + (1 - (t - BURST) / 0.3) * 0.6
     return (np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8)
 
-def audio(events):
-    SR = 48000; n = int(DUR * SR); x = np.zeros((n, 2)); rng = np.random.default_rng(4)
-    def add(t, s, pan=0.0):
-        i = int(t * SR); s = s[:max(0, n - i)]
-        x[i:i + len(s), 0] += s * min(1, 1 - pan); x[i:i + len(s), 1] += s * min(1, 1 + pan)
-    def tone(f, d, dec, harm=(1, .25)):
-        t = np.arange(int(d * SR)) / SR
-        return sum(a * np.sin(TAU * f * (k + 1) * t) for k, a in enumerate(harm)) * np.minimum(1, t / 0.003) * np.exp(-t / dec)
-    def noise(d, lo, hi):
-        m = int(d * SR); X = np.fft.rfft(rng.standard_normal(m)); fr = np.fft.rfftfreq(m, 1 / SR)
-        X *= 1 / (1 + (fr / hi) ** 4) * (1 - 1 / (1 + (fr / lo) ** 4)); s = np.fft.irfft(X, m); return s / (np.abs(s).max() + 1e-9)
-    t = np.arange(n) / SR
-    speed = np.array([sum(abs(wrap(p - q)) for p, q in zip(spikes(a + 0.01), spikes(a))) for a in np.arange(0, DUR, 0.02)])
-    swoosh = noise(DUR, 250, 1600)[:n] * np.interp(t, np.arange(len(speed)) * 0.02, speed / speed.max()) ** 2
-    pan = np.cos(1.15 + 2.35 * t)
-    x[:, 0] += 0.14 * swoosh * (1 - 0.6 * pan) * (t < BURST); x[:, 1] += 0.14 * swoosh * (1 + 0.6 * pan) * (t < BURST)
-    scale = [220.0, 261.6, 293.7, 329.6, 392.0, 440.0, 523.3, 587.3, 659.3, 784.0, 880.0]
-    for k, (tc, c) in enumerate(events):
-        add(tc - 0.02, 0.55 * noise(0.6, 20, 320) * np.exp(-np.arange(int(0.6 * SR)) / SR / 0.09) + 0.5 * tone(62, 0.6, 0.16))
-        add(tc, 0.16 * tone(scale[k % 11] * 2, 1.2, 0.35, (1, .4, .15)))
-        for j in range(int(min(46, 4 + c / 90))):                   # a shower of tiny chimes as dots are born
-            add(tc + rng.uniform(0, 0.55) ** 1.5, 0.045 * tone(scale[int(rng.integers(0, 11))] * 4, 0.12, 0.028), float(rng.uniform(-0.8, 0.8)))
-    rise = np.clip((t - 28) / (BURST - 28), 0, 1) * (t < BURST)
-    drone = 0.17 * rise ** 2 * np.sin(TAU * np.cumsum(45 + 120 * rise ** 3) / SR) + 0.025 * np.sin(TAU * 55 * t) * (t < BURST)
-    x += drone[:, None]
-    add(BURST, 0.9 * noise(2.0, 20, 900) * np.exp(-np.arange(int(2.0 * SR)) / SR / 0.45) + 0.8 * tone(46, 2.0, 0.6))
-    add(RESET + 0.1, 0.2 * tone(880, 0.6, 0.2))
-    x = np.tanh(x * 1.1)
-    with wave.open('renders/raw.wav', 'wb') as w:
-        w.setnchannels(2); w.setsampwidth(2); w.setframerate(SR); w.writeframes((x * 30000).astype('<i2').tobytes())
-    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', 'renders/raw.wav', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000', 'renders/mix.wav'], check=True)
+def audio():
+    asmr.make(EVENTS, DUR, 'renders/mix.wav')
 
 if __name__ == '__main__':
-    FR, events = simulate()
+    FR = simulate()
     if '--still' in sys.argv:
         for t in map(float, sys.argv[sys.argv.index('--still') + 1:]):
             Image.fromarray(draw(int(t * FPS))).save(f'renders/{t:05.2f}.png')
         sys.exit()
-    audio(events)
+    audio()
     enc = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}', '-r', str(FPS), '-i', '-',
         '-i', 'renders/mix.wav', '-c:v', 'libx264', '-preset', 'medium', '-crf', '25', '-maxrate', '6M', '-bufsize', '12M', '-pix_fmt', 'yuv420p',
         '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-shortest', 'out/spike-bloom.mp4'], stdin=subprocess.PIPE)

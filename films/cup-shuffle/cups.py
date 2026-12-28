@@ -11,7 +11,7 @@ SHOW, COUNT, GO, END, ASK, DUR = 0.8, 3.2, 5.0, 37.0, 37.0, 45.0
 REVEAL = 41.0
 N = int(DUR * FPS)
 f32 = np.float32
-def smooth(u): u = min(1.0, max(0.0, u)); return u * u * (3 - 2 * u)
+def smooth(u): u = min(1.0, max(0.0, u)); return u * u * u * (u * (6 * u - 15) + 10)     # starts and stops with no jerk
 def slot(i): r, c = divmod(i, 5); return np.array([540 + (c - 2) * 188.0, 610 + r * 178.0])
 CENTRE = slot(12)
 rng = np.random.default_rng(2026)
@@ -30,36 +30,38 @@ def make_moves():
         kind = kinds[k % len(kinds)]; k += 1
         d = {'pairs': 1.05 - 0.55 * prog, 'spin': 1.25 - 0.5 * prog, 'circle': 2.6 - 0.8 * prog}[kind]
         if t + d > END - 0.1: break
-        perm, data = {}, None
-        if kind == 'pairs':
-            free = set(range(25)); data = []
-            want = 2 + int(prog * 4)
-            first = gold
-            for _ in range(want):
-                a = first if first in free else int(rng.choice(sorted(free))); first = -1
-                near = [b for b in free if b != a and max(abs(a // 5 - b // 5), abs(a % 5 - b % 5)) <= (1 if prog < 0.4 else 2)]
-                if not near: free.discard(a); continue
-                b = int(rng.choice(near)); free -= {a, b}; perm[a] = b; perm[b] = a; data.append((a, b, float(rng.choice([-1, 1]))))
-        elif kind == 'spin':
-            size = int(rng.choice([2, 3]))
-            r0 = int(np.clip(gold // 5 - rng.integers(0, size), 0, 5 - size)); c0 = int(np.clip(gold % 5 - rng.integers(0, size), 0, 5 - size))
-            turn = int(rng.choice([1, -1])) * (1 if rng.random() < 0.6 else 2)
-            cells = [(r0 + r) * 5 + c0 + c for r in range(size) for c in range(size)]
-            h = (size - 1) / 2
-            for s in cells:
-                y, x = s // 5 - r0 - h, s % 5 - c0 - h
-                for _ in range(turn % 4): x, y = -y, x
-                perm[s] = int(round(r0 + h + y)) * 5 + int(round(c0 + h + x))
-            data = (cells, (slot(cells[0]) + slot(cells[-1])) / 2, turn * np.pi / 2)
-        else:
-            s1 = int(rng.integers(3, 8)) * int(rng.choice([1, -1])); s2 = int(rng.integers(2, 5)) * (-1 if s1 > 0 else 1)
-            for i, s in enumerate(RING1): perm[s] = RING1[(i + s1) % 16]
-            for i, s in enumerate(RING2): perm[s] = RING2[(i + s2) % 8]
-            data = (s1, s2)
+        for attempt in range(600):
+            perm, data = {}, None
+            if kind == 'pairs':
+                free = set(range(25)); data = []
+                want = max(1, 2 + int(prog * 4) - attempt // 150)
+                first = gold
+                for _ in range(want):
+                    a = first if first in free else int(rng.choice(sorted(free))); first = -1
+                    near = [b for b in free if b != a and max(abs(a // 5 - b // 5), abs(a % 5 - b % 5)) <= (1 if prog < 0.4 else 2)]
+                    if not near: free.discard(a); continue
+                    b = int(rng.choice(near)); free -= {a, b}; perm[a] = b; perm[b] = a; data.append((a, b, float(rng.choice([-1, 1]))))
+            elif kind == 'spin':
+                size = int(rng.choice([2, 3]))
+                r0 = int(np.clip(gold // 5 - rng.integers(0, size), 0, 5 - size)); c0 = int(np.clip(gold % 5 - rng.integers(0, size), 0, 5 - size))
+                turn = int(rng.choice([1, -1])) * (1 if rng.random() < 0.6 else 2)
+                cells = [(r0 + r) * 5 + c0 + c for r in range(size) for c in range(size)]
+                h = (size - 1) / 2
+                for s in cells:
+                    y, x = s // 5 - r0 - h, s % 5 - c0 - h
+                    for _ in range(turn % 4): x, y = -y, x
+                    perm[s] = int(round(r0 + h + y)) * 5 + int(round(c0 + h + x))
+                data = (cells, (slot(cells[0]) + slot(cells[-1])) / 2, turn * np.pi / 2)
+            else:
+                s1 = int(rng.integers(3, 8)) * int(rng.choice([1, -1])); s2 = int(rng.integers(2, 5)) * (-1 if s1 > 0 else 1)
+                for i, s in enumerate(RING1): perm[s] = RING1[(i + s1) % 16]
+                for i, s in enumerate(RING2): perm[s] = RING2[(i + s2) % 8]
+                data = (s1, s2)
+            if perm and clearance((t, d, kind, data, perm)) >= 92: break          # no cup may pass through another
+        else: raise SystemExit(f'no clean move at {t:.1f}s ({kind})')
         moves.append((t, d, kind, data, perm))
         gold = perm.get(gold, gold); t += d + 0.04
     return moves, start, gold
-MOVES, START, ANSWER = make_moves()
 
 def ring_point(ring, s, roundness, radius):
     n = len(ring); i = int(np.floor(s)); u = s - i
@@ -77,7 +79,7 @@ def move_pos(move, s, u):
         for a, b, side in data:
             if s in (a, b):
                 p, q = slot(s), slot(perm[s]); v = slot(b) - slot(a); n = np.array([-v[1], v[0]]) / np.linalg.norm(v)
-                return p + (q - p) * e + n * np.sin(np.pi * e) * 62 * side * (1 if s == a else -1)
+                return p + (q - p) * e + n * np.sin(np.pi * e) * (62 if np.linalg.norm(v) < 300 else 100) * side * (1 if s == a else -1)
     if kind == 'spin':
         cells, c, ang = data; a = ang * e; v = slot(s) - c
         v = np.array([v[0], v[1] / 0.947])
@@ -86,6 +88,16 @@ def move_pos(move, s, u):
     ring, step, radius = (RING1, data[0], 415) if s in RING1 else (RING2, data[1], 215)
     roundness = smooth(min(u, 1 - u) / 0.24)
     return ring_point(ring, ring.index(s) + step * smooth((u - 0.12) / 0.76), roundness, radius)
+
+def clearance(move):
+    """Smallest distance between any two cups during a move."""
+    worst = 1e9
+    for u in np.linspace(0, 1, 49):
+        p = np.array([move_pos(move, s, u) for s in range(25)])
+        d = np.linalg.norm(p[:, None] - p[None], axis=2) + np.eye(25) * 1e9
+        worst = min(worst, d.min())
+    return worst
+MOVES, START, ANSWER = make_moves()
 
 def state(t):
     """[(cup id, position)] at time t. Cup id = its slot at the start."""
@@ -237,15 +249,14 @@ def audio():
     add(SHOW, 0.3 * tone(880, 0.8, 0.25)); add(SHOW + 0.12, 0.25 * tone(1318.5, 0.8, 0.25))
     for k in range(3): add(COUNT + 0.6 * k, 0.35 * tone(523.25, 0.3, 0.08))
     add(GO, 0.4 * tone(1046.5, 0.5, 0.16))
-    for t0, d, kind, data, perm in MOVES:
-        add(t0, 0.20 * whoosh(d), float(r.uniform(-0.5, 0.5)))
-        add(t0 + d - 0.02, 0.22 * tone(190, 0.12, 0.022, 0.6), float(r.uniform(-0.4, 0.4)))
-    beat = 0.5; t = GO
-    while t < END:                                          # quiet pulse that quickens
-        add(t, 0.12 * tone(98, 0.3, 0.07)); beat = 0.62 - 0.3 * (t - GO) / (END - GO); t += beat
+    for t0, d, kind, data, perm in MOVES:                   # every sound belongs to cups on screen, panned to where they are
+        movers = [slot(k)[0] for k, v in perm.items() if v != k]
+        pan = float(np.clip((np.mean(movers) - 540) / 420, -0.8, 0.8))
+        add(t0, 0.20 * whoosh(d), pan)
+        add(t0 + d - 0.02, 0.24 * tone(190, 0.12, 0.022, 0.6), float(np.clip((slot(max(perm, key=lambda k: perm[k] != k))[0] - 540) / 420, -0.8, 0.8)))
+    add(COUNT - 0.22, 0.3 * tone(170, 0.14, 0.03, 0.6), float((slot(START)[0] - 540) / 420))          # the first cup lands
     for k in range(5): add(END - 5 + k, 0.22 * tone(1568, 0.15, 0.035))
     add(ASK, 0.3 * tone(659.3, 0.7, 0.22))
-    for k in range(4): add(ASK + k, 0.14 * tone(987.8, 0.12, 0.03))
     for k, f0 in enumerate((523.25, 659.3, 783.99, 1046.5)): add(REVEAL + 0.1 * k, 0.3 * tone(f0, 1.6, 0.5))
     x = np.tanh(x * 1.1)
     with wave.open('renders/raw.wav', 'wb') as w:
