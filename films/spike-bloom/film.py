@@ -48,7 +48,7 @@ def simulate():
     pos = np.array([[-260.0, 150.0]]); vel = np.array([[66.0, -20.0]]); col = np.array([0])
     hit = np.full((2, 1), -9.0); born = np.full(1, -9.0)
     mem = np.full(NODES, R); memv = np.zeros(NODES); press = 1.0
-    frames = []; SUB = 9; dt = 1 / (FPS * SUB); burst = False
+    frames = []; SUB = 6; dt = 1 / (FPS * SUB); burst = False
     for f in range(N):
         t = f / FPS
         if t >= RESET:
