@@ -202,6 +202,8 @@ def draw(f):
              for q, w in ((3, 0.4), (10, 0.3), (28, 0.35))) / 255
     a = 1 - (1 - a) * (1 - np.clip(gl, 0, 1))
     a = a + 0.18 * (a * a * (3 - 2 * a) - a)
+    lum = a @ np.array([0.2126, 0.7152, 0.0722], f32)                    # grade: teal shadows, warm highlights
+    a += ((1 - lum) ** 2)[..., None] * np.array([-0.014, 0.006, 0.014], f32) + (lum ** 2)[..., None] * np.array([0.035, 0.010, -0.030], f32)
     a = a * post.VIG
     if BURST <= t < BURST + 0.25: a = a + (1 - (t - BURST) / 0.25) * 0.55
     return (np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8)

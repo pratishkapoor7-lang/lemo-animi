@@ -69,7 +69,7 @@ def audio():
     t = np.arange(n) / SR
     rise = np.clip((t - 38) / (BURST - 38), 0, 1) * (t < BURST)
     x += 0.16 * rise ** 2 * np.sin(2 * np.pi * np.cumsum(55 + 110 * rise ** 2) / SR) + 0.03 * np.sin(2 * np.pi * 55 * t) * (t < BURST)
-    add(BURST, 0.95 * noise(1.6, 900, 0.35) + 0.8 * tone(48, 1.4, 0.5, (1, .15)))
+    add(BURST, 0.95 * noise(1.6, 900, 0.35) + 0.8 * tone(48, 1.6, 0.5, (1, .15)))
     add(RESET + 0.1, 0.25 * tone(1046.5, 0.6, 0.2))
     x = np.tanh(x * 1.1)
     with wave.open('audio/raw.wav', 'wb') as w:
