@@ -1,0 +1,354 @@
+<!doctype html>
+<meta charset="utf-8">
+<canvas id="c" width="1080" height="1920" style="width:360px"></canvas>
+<script>
+// Deterministic film: draw(t) paints the frame at t seconds on a 720x1280 stage.
+const DUR = 12.8, W = 720, H = 1280;
+const c = document.getElementById('c'), g = c.getContext('2d');
+const INK = '#14110f', SKIN = '#c98a58', SKIN2 = '#a96b3d', HAIR = '#2a1d18', TEA = '#b9773d',
+  TEA2 = '#d79a5c', BIS = '#efb758', BIS2 = '#c9852f', PYJ = '#2f7fc1', VEST = '#fbf7ee';
+
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, k) => a + (b - a) * k;
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const ease = k => k * k * (3 - 2 * k);
+const out = k => 1 - Math.pow(1 - k, 3);
+const back = k => 1 + 2.7 * Math.pow(k - 1, 3) + 1.7 * Math.pow(k - 1, 2);
+const rnd = i => { const x = Math.sin(i * 91.7) * 43758.5; return x - Math.floor(x); };
+
+function paint(fill, lw = 5) { if (fill) { g.fillStyle = fill; g.fill(); } if (lw) { g.lineWidth = lw * .85; g.strokeStyle = INK; g.stroke(); } }
+function ell(x, y, rx, ry, fill, lw, rot = 0) { g.beginPath(); g.ellipse(x, y, Math.abs(rx), Math.abs(ry), rot, 0, 7); paint(fill, lw); }
+function poly(pts, fill, lw) { g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); paint(fill, lw); }
+function line(pts, col = INK, lw = 5) { g.beginPath(); g.moveTo(...pts[0]); for (const p of pts.slice(1)) g.lineTo(...p); g.strokeStyle = col; g.lineWidth = lw; g.stroke(); }
+function curve(a, b, c2, col = INK, lw = 5) { g.beginPath(); g.moveTo(...a); g.quadraticCurveTo(...b, ...c2); g.strokeStyle = col; g.lineWidth = lw; g.stroke(); }
+function tube(a, b, c2, w, fill) { curve(a, b, c2, INK, w + 10); curve(a, b, c2, fill, w); }
+function at(x, y, s, fn, rot = 0, sy = s) { g.save(); g.translate(x, y); g.rotate(rot); g.scale(s, sy); fn(); g.restore(); }
+function fill(col) { g.fillStyle = col; g.fillRect(-200, -200, W + 400, H + 400); }
+
+// ---------- backgrounds ----------
+// sparse near-parallel floorboards; close shots start them above the frame
+function floorLines(col, horizon) {
+  const top = horizon <= 200 ? -60 : horizon;
+  for (let i = -2; i < 12; i++) { const x = i * 120 + 60; line([[x, top], [x - (H + 60 - top) * (.34 + i * .012), H + 60]], col, 2.5); }
+}
+function room(t) {
+  fill('#a9b6cc');
+  g.fillStyle = '#9fabc3'; g.fillRect(-50, 800, W + 100, 520);
+  floorLines('#66728c', 800, 560);
+  line([[-50, 800], [W + 50, 800]], '#66728c', 3);
+  line([[610, -50], [610, 800]], '#66728c', 3);
+  // window
+  g.beginPath(); g.roundRect(70, 170, 220, 260, 14); paint('#cfeaf6', 6);
+  line([[180, 170], [180, 430]], INK, 5); line([[70, 300], [290, 300]], INK, 5);
+  ell(240, 225, 26, 26, '#ffe27a', 4);
+  // clock, ticking once per second
+  ell(490, 230, 66, 66, '#fff', 6);
+  const a = Math.floor(t * 2) * Math.PI / 6 - Math.PI / 2;
+  line([[490, 230], [490 + Math.cos(a) * 48, 230 + Math.sin(a) * 48]], '#d8342c', 5);
+  line([[490, 230], [490, 196]], INK, 7); ell(490, 230, 6, 6, INK, 0);
+}
+
+// ---------- props ----------
+function glass(x, y, s, o = {}) { // cutting-chai glass, origin at base centre
+  at(x, y, s, () => {
+    if (!o.noShadow) ell(14, 4, 80, 15, 'rgba(30,35,60,.25)', 0);
+    const body = () => { g.beginPath(); g.moveTo(-78, -170); g.lineTo(-56, -6); g.quadraticCurveTo(0, 14, 56, -6); g.lineTo(78, -170); g.closePath(); };
+    body(); g.fillStyle = 'rgba(235,248,255,.55)'; g.fill();
+    poly([[-71, -122], [-56, -8], [0, 2], [56, -8], [71, -122]], TEA, 0);
+    ell(0, -122, 71, 17, TEA2, 3);
+    for (let i = -2; i <= 2; i++) line([[i * 24, -96], [i * 18, -14]], 'rgba(255,255,255,.35)', 7);
+    g.beginPath(); g.moveTo(-78, -170); g.lineTo(-56, -6); g.quadraticCurveTo(0, 14, 56, -6); g.lineTo(78, -170); g.strokeStyle = INK; g.lineWidth = 5; g.stroke(); ell(0, -170, 78, 18, null, 6);
+  });
+}
+function biscuitPath(w, h) {
+  const pts = [], nx = 7, ny = 4;
+  for (let i = 0; i < nx; i++) pts.push([-w / 2 + w * i / nx, -h / 2]);
+  for (let i = 0; i < ny; i++) pts.push([w / 2, -h / 2 + h * i / ny]);
+  for (let i = 0; i < nx; i++) pts.push([w / 2 - w * i / nx, h / 2]);
+  for (let i = 0; i < ny; i++) pts.push([-w / 2, h / 2 - h * i / ny]);
+  g.beginPath(); g.moveTo(...pts[0]);
+  pts.forEach((p, i) => { const q = pts[(i + 1) % pts.length], mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2;
+    const l = Math.hypot(mx / (w / 2), my / (h / 2)) || 1; g.quadraticCurveTo(mx + mx / l * 24 / (w / 2), my + my / l * 24 / (h / 2), ...q); });
+  g.closePath();
+}
+// face: {eyes 0..1 open, look [x,y], brow, mouth 'none'|'o'|'wob'|'smile'|'scream', tear 0..1, big}
+function biscuit(x, y, s, face, rot = 0, o = {}) {
+  at(x, y, s, () => {
+    g.scale(1 - (o.stretch || 0), 1 + (o.stretch || 0));
+    g.save(); g.translate(0, 12); biscuitPath(220, 150); paint(BIS2, 6); g.restore();
+    biscuitPath(220, 150); paint(BIS, 6);
+    g.strokeStyle = BIS2; g.lineWidth = 4; g.beginPath(); g.roundRect(-90, -56, 180, 112, 14); g.stroke();
+    for (let i = 0; i < 6; i++) for (const yy of [-42, 44]) ell(-72 + i * 29, yy, 4, 4, BIS2, 0);
+    if (!face) { g.fillStyle = '#a5651c'; g.font = 'bold 34px sans-serif'; g.textAlign = 'center'; g.fillText('PARLE-G', 0, 12); }
+    if (o.crack) line([[-110, 6], [-60, -6], [-30, 16], [10, -2], [40, 18], [70, 0], [110, 10]].slice(0, 2 + Math.floor(o.crack * 5)), INK, 5);
+    if (face) {
+      const e = face.eyes ?? 1, [lx, ly] = face.look || [0, 0], r = face.big ? 27 : 21;
+      for (const sx of [-38, 38]) {
+        if (e < .15) curve([sx - 20, -8], [sx, 4], [sx + 20, -8], INK, 6);
+        else { ell(sx, -10, r, r * e, '#fff', 5); ell(sx + lx * 8, -10 + ly * 8, r * .62, r * .62 * e, INK, 0); ell(sx + lx * 8 - 5, -16 + ly * 8, 5, 5 * e, '#fff', 0); if (face.big) ell(sx + lx * 8 + 6, -5 + ly * 8, 3, 3, '#fff', 0); }
+        if (face.brow) line([[sx - 22, -40 + (sx < 0 ? face.brow : -face.brow)], [sx + 22, -40 + (sx < 0 ? -face.brow : face.brow)]], INK, 6);
+      }
+      const m = face.mouth;
+      if (m === 'o') ell(0, 36, 11, 14, '#7a2a1e', 5);
+      if (m === 'scream') ell(0, 42, 24, 27, '#7a2a1e', 5);
+      if (m === 'sing') { if (face.open > .05) { ell(0, 40, 13 + face.open * 7, 6 + face.open * 24, '#7a2a1e', 5); ell(0, 42 + face.open * 14, 9 * face.open, 6 * face.open, '#e0655c', 0); } else curve([-20, 34], [0, 48], [20, 34], INK, 6); }
+      if (m === 'smile') curve([-24, 30], [0, 54], [24, 30], INK, 7);
+      if (m === 'wob') { const w = Math.sin((face.w || 0) * 34) * 4; g.beginPath(); g.moveTo(-28, 40); g.bezierCurveTo(-12, 26 + w, -6, 48 - w, 6, 34 + w); g.quadraticCurveTo(18, 28, 28, 40 - w); g.strokeStyle = INK; g.lineWidth = 6; g.stroke(); }
+      if (face.tear != null) { const k = face.tear, tx = -50, ty = 8 + k * 66; g.beginPath(); g.moveTo(tx, ty - 22); g.quadraticCurveTo(tx + 18, ty + 6, tx, ty + 10); g.quadraticCurveTo(tx - 18, ty + 6, tx, ty - 22); paint('#7fd4ff', 4); }
+    }
+  }, rot);
+}
+// open palm seen from the side, origin at the hollow; arm leaves to the right
+function palm(x, y, s, o = {}) {
+  at(x, y, s, () => {
+    if (!o.noShadow) ell(30, 150, 200, 30, 'rgba(30,35,60,.28)', 0);
+    const end = o.short ? 165 : 640;
+    g.beginPath(); g.moveTo(end, o.short ? 14 : -16); g.lineTo(130, 12);
+    g.bezierCurveTo(70, 34, -20, 46, -104, 24);
+    g.bezierCurveTo(-138, -14, -196, 2, -184, 48);
+    g.bezierCurveTo(-176, 96, -112, 126, -20, 136);
+    g.bezierCurveTo(50, 144, 104, 122, 140, 98); g.lineTo(end, 92); g.closePath();
+    paint(SKIN, 6);
+    curve([-160, 76], [-50, 140], [120, 100], SKIN2, 16);
+    curve([-168, 58], [-110, 84], [-50, 70], INK, 5); curve([-140, 92], [-80, 112], [-20, 98], INK, 5);
+  });
+}
+function thumb(x, y, s) {
+  at(x, y, s, () => { g.beginPath(); g.moveTo(150, 30); g.bezierCurveTo(128, -34, 56, -30, 48, 12); g.bezierCurveTo(46, 46, 96, 62, 146, 74); paint(SKIN, 6); });
+}
+// ---------- character: origin at base of neck ----------
+// p: {lid 0..1 (1=closed), pop 0..1, look [x,y], mouth, brow, tilt, sweat}
+function head(p) {
+  const pop = p.pop || 0, [lx, ly] = p.look || [0, 0];
+  ell(-132, -118, 26, 34, SKIN, 6); ell(132, -118, 26, 34, SKIN, 6);
+  g.beginPath(); g.moveTo(-60, 0); g.bezierCurveTo(-190, -20, -150, -270, 0, -272); g.bezierCurveTo(150, -270, 190, -20, 60, 0); g.quadraticCurveTo(0, 16, -60, 0); paint(SKIN, 0); g.save(); g.clip(); ell(128, -105, 46, 170, SKIN2, 0); g.restore(); g.beginPath(); g.moveTo(-60, 0); g.bezierCurveTo(-190, -20, -150, -270, 0, -272); g.bezierCurveTo(150, -270, 190, -20, 60, 0); g.quadraticCurveTo(0, 16, -60, 0); paint(null, 6);
+  g.beginPath(); g.moveTo(-10, -270); g.bezierCurveTo(-36, -350, 66, -356, 40, -312); g.bezierCurveTo(30, -296, 8, -314, 22, -326); g.strokeStyle = HAIR; g.lineWidth = 13; g.stroke();
+  for (const sx of [-1, 1]) { g.beginPath(); g.moveTo(sx * 126, -186); g.quadraticCurveTo(sx * 150, -150, sx * 134, -110); g.strokeStyle = HAIR; g.lineWidth = 18; g.stroke(); }
+  const r = 48 + pop * 26, lid = p.lid || 0;
+  for (const sx of [-1, 1]) {
+    const ex = sx * (54 + pop * 18), ey = -140 - pop * 8;
+    ell(ex, ey, r, r * 1.05, '#fff', 6);
+    ell(ex + lx * 18, ey + ly * 16 + lid * 16, 17 - pop * 6, 17 - pop * 6, INK, 0);
+    if (lid > .02) { g.save(); g.beginPath(); g.ellipse(ex, ey, r, r * 1.05, 0, 0, 7); g.clip(); g.fillStyle = SKIN2; g.fillRect(ex - r - 5, ey - r * 1.1, 2 * r + 10, lid * r * 2.1); line([[ex - r, ey - r * 1.1 + lid * r * 2.1], [ex + r, ey - r * 1.1 + lid * r * 2.1]], INK, 6); g.restore(); ell(ex, ey, r, r * 1.05, null, 6); }
+    const by = ey - r - 20 - pop * 16 + (p.lid > .3 ? 12 : 0), b = p.brow || 0;
+    line([[ex - 32, by + (sx < 0 ? b : -b)], [ex + 32, by + (sx < 0 ? -b : b)]], HAIR, 14);
+  }
+  const m = p.mouth, my = -30 + pop * 8;
+  if (m === 'o') ell(0, my + 6, 18, 22, '#7a2a1e', 6);
+  if (m === 'gasp') { ell(0, my + 14, 40, 36, '#7a2a1e', 6); ell(0, my + 34, 22, 12, '#e0655c', 0); }
+  if (m === 'grit') { g.beginPath(); g.roundRect(-42, my - 4, 84, 34, 12); paint('#fff', 6); line([[-42, my + 13], [42, my + 13]], INK, 4); }
+  if (m === 'smile') curve([-36, my + 6], [0, my + 38], [36, my + 6], INK, 8);
+  if (m === 'flat') line([[-26, my + 16], [26, my + 16]], INK, 8);
+  if (m === 'blow') { ell(-78, my - 4, 40, 34, SKIN, 5); ell(78, my - 4, 40, 34, SKIN, 5); ell(0, my + 14, 13, 13, '#7a2a1e', 9); }
+  // moustache
+  g.beginPath(); g.moveTo(0, -68); g.bezierCurveTo(40, -90, 66, -40, 100, -62 - pop * 24); g.bezierCurveTo(86, -18, 30, -22, 0, -40); g.bezierCurveTo(-30, -22, -86, -18, -100, -62 - pop * 24); g.bezierCurveTo(-66, -40, -40, -90, 0, -68); paint(HAIR, 4);
+  ell(0, -82, 24, 19, SKIN, 5);
+  if (p.sweat != null) for (const [dx, dy] of [[150, -250], [180, -190]]) { const y = dy + p.sweat * 30; g.beginPath(); g.moveTo(dx, y - 34); g.quadraticCurveTo(dx + 24, y + 6, dx, y + 12); g.quadraticCurveTo(dx - 24, y + 6, dx, y - 34); paint('#7fd4ff', 5); }
+}
+function torso(p) {
+  g.beginPath(); g.moveTo(-60, -8); g.bezierCurveTo(-140, 20, -130, 200, -112, 300); g.lineTo(112, 300); g.bezierCurveTo(130, 200, 140, 20, 60, -8); g.closePath(); paint(SKIN, 6);
+  g.beginPath(); g.moveTo(-84, 6); g.quadraticCurveTo(-70, 92, 0, 96); g.quadraticCurveTo(70, 92, 84, 6); g.bezierCurveTo(130, 60, 126, 200, 112, 298); g.lineTo(-112, 298); g.bezierCurveTo(-126, 200, -130, 60, -84, 6); paint(VEST, 6);
+  poly([[-112, 232], [112, 232], [122, 312], [-122, 312]], PYJ, 6);
+  for (let x = -90; x <= 90; x += 36) line([[x, 236], [x * 1.08, 308]], '#cfe6f7', 8);
+}
+function person(x, y, s, p, arms) {
+  at(x, y, s, () => {
+    torso(p);
+    g.save(); g.translate(0, -4); g.rotate(p.tilt || 0); head(p); g.restore();
+    for (const a of arms) { tube(a[0], a[1], a[2], 42, SKIN); ell(a[2][0], a[2][1], 36, 33, SKIN, 6); }
+  });
+}
+function table() {
+  poly([[-60, 850], [800, 850], [800, 925], [-60, 925]], '#b98a2e', 6);
+  poly([[-60, 925], [800, 925], [800, 962], [-60, 962]], '#8f670f', 6);
+  poly([[70, 962], [112, 962], [112, 1230], [70, 1230]], '#8f670f', 6);
+  poly([[610, 962], [652, 962], [652, 1230], [610, 1230]], '#8f670f', 6);
+}
+function packet(x, y) { at(x, y, 1, () => { g.beginPath(); g.roundRect(-85, -60, 170, 70, 14); paint('#ffd23f', 6); line([[-52, -60], [-52, 10]], INK, 4); line([[52, -60], [52, 10]], INK, 4); g.fillStyle = '#d8342c'; g.font = 'bold 26px sans-serif'; g.textAlign = 'center'; g.fillText('PARLE-G', 0, -16); }); }
+function speed(t, col, n = 22) { for (let i = 0; i < n; i++) { const x = rnd(i) * W, len = 90 + rnd(i + 40) * 230, y = H - ((rnd(i + 80) * 1600 + t * 2600) % 1700); line([[x, y], [x, y + len]], col, 6); } }
+function rays(cx, cy, col, n = 16) { for (let i = 0; i < n; i++) { const a = i / n * 6.283 + .2; line([[cx + Math.cos(a) * 200, cy + Math.sin(a) * 200], [cx + Math.cos(a) * 1500, cy + Math.sin(a) * 1500]], col, 3); } }
+function zoom(k, cx, cy, fn) { g.save(); g.translate(cx, cy); g.scale(k, k); g.translate(-cx, -cy); fn(); g.restore(); }
+
+// ---------- shots ----------
+function wideDunk(t) {
+  // hook: he nods off, jerks awake, keeps dunking
+  const drop = ease(prog(t, .05, .5)) * (1 - back(prog(t, .5, .72)));
+  zoom(lerp(1.42, 1.2, ease(prog(t, .5, 1.7))), 390, 700, () => {
+    room(t);
+    const d = (1 - Math.cos(t * Math.PI * 2 / .85)) / 2;
+    person(350, 610 + drop * 42, 1, { lid: drop > .25 ? 1 : .55, look: [.5, .9], mouth: drop > .25 ? 'o' : 'flat', tilt: .07 + drop * .42 }, [[[-100, 70], [-190, 180], [-120, 240]]]);
+    table(); packet(150, 880);
+    biscuit(468, 724 + d * 46, .55, null, Math.PI / 2 - .12);
+    glass(465, 892, 1);
+    at(350, 610, 1, () => { tube([100, 70], [230, 120], [120, 56 + d * 46], 42, SKIN); ell(118, 58 + d * 46, 36, 30, SKIN, 6); });
+  });
+}
+function cupClose(t) {
+  fill('#a9b6cc'); floorLines('#8a96b0', 200);
+  zoom(1 + .14 * ease(prog(t, 1.7, 2.9)), 360, 690, () => {
+    const hinge = 675, bend = ease(prog(t, 2.02, 2.3)) * .22 + back(prog(t, 2.45, 2.65)) * .42;
+    const sh = t > 2.25 ? Math.sin(t * 90) * 4 : 0, open = prog(t, 2.25, 2.75);
+    glass(360, 1190, 2.25);
+    const half = (top, angle, dy) => {
+      g.save(); g.translate(330 + sh, hinge + dy); g.rotate(angle); g.translate(-330, -hinge);
+      g.beginPath(); g.moveTo(100, top ? 200 : 1100); g.lineTo(100, hinge);
+      for (let i = 0; i <= 8; i++) g.lineTo(215 + i * 33, hinge + (i % 2 ? -16 : 14));
+      g.lineTo(620, hinge); g.lineTo(620, top ? 200 : 1100); g.closePath(); g.clip();
+      biscuit(360, 630, 1.75, null, Math.PI / 2);
+      if (open) line(Array.from({ length: 9 }, (_, i) => [215 + i * 33, hinge + (i % 2 ? -16 : 14)]), INK, 7);
+      g.restore();
+    };
+    half(false, bend, open * 14); half(true, 0, 0);
+    for (let i = 0; i < 7; i++) { const q = prog(t, 2.3 + i * .05, 2.85 + i * .05); if (q > 0 && q < 1) ell(250 + i * 36 + (i - 3) * q * 30, hinge + q * q * 200, 9 + rnd(i) * 9, 8 + rnd(i + 2) * 8, BIS, 4); }
+    // fingers pinching the top edge
+    tube([640, -80], [540, 230], [405, 440], 92, SKIN); ell(385, 470, 76, 46, SKIN, 6, .5); ell(312, 478, 44, 62, SKIN, 6, -.2);
+  });
+}
+function eyesPop(t) {
+  const k = out(prog(t, 2.9, 3.15));
+  fill('#f2c14e'); rays(360, 620, '#fff3c4', 26);
+  const sh = Math.sin(t * 75) * 4 * (1 - prog(t, 3.2, 3.5));
+  person(360 + sh, 900, 1.7 + .25 * k, { pop: back(prog(t, 2.9, 3.2)), look: [0, .5], mouth: 'gasp', brow: 12 }, [[[-95, 60], [-230, 40], [-200, -130]], [[95, 60], [230, 40], [200, -130]]]);
+}
+function fall(t) {
+  const k = prog(t, 3.5, 4.4);
+  fill('#76819a'); speed(t, '#fff');
+  biscuit(360 + Math.sin(t * 40) * 5, 500 + k * 180, 1.9, { big: true, look: [0, -1], mouth: 'scream', brow: 10 }, -.25 + k * .5);
+  for (let i = 0; i < 6; i++) ell(180 + rnd(i) * 360, 260 + rnd(i + 9) * 160 - k * 90, 10 + rnd(i + 3) * 12, 10 + rnd(i + 3) * 12, BIS, 4);
+}
+function dive(t) {
+  const k = out(prog(t, 4.4, 5.15));
+  fill('#343d52'); rays(560, 500, '#56607a', 14);
+  const x = lerp(690, 500, k), y = lerp(300, 500, k), sc = .85 + .2 * k;
+  const bx = lerp(360, 300, k), by = lerp(560, 950, Math.pow(prog(t, 4.4, 5.15), 1.6));
+  person(x, y, sc, { pop: .5, look: [-.8, .8], mouth: 'grit', brow: 14, tilt: -.4 }, [[[90, 60], [220, 0], [250, -110]]]);
+  ell(80, 1190, 520, 300, '#e8f4fb', 10); ell(80, 1200, 450, 250, TEA, 8); ell(40, 1210, 300, 150, TEA2, 0);
+  // the catching arm shoots in just above the chai
+  const hx = lerp(x - 200, bx + 15, k), hy = lerp(y + 180, by + 70, k), ax = x - 90 * sc, ay = y + 60 * sc;
+  tube([ax, ay], [ax - 110, (ay + hy) / 2 - 20], [hx + 30, hy], 56, SKIN);
+  ell(hx, hy, 78 + 22 * k, 44 + 10 * k, SKIN, 6);
+  for (const [dx, dy] of [[-80, -4], [-64, 30], [-30, 48]]) ell(hx + dx, hy + dy, 46, 22, SKIN, 6, .25);
+  biscuit(bx, by, .8, { big: true, look: [.6, -1], mouth: 'scream', brow: 10 }, -.4 + k * .4);
+  if (t > 5.15) for (let i = 0; i < 6; i++) { const q = prog(t, 5.15, 5.3); ell(bx - 160 + i * 62, by + 120 - Math.sin(q * 3) * (30 + rnd(i) * 40), 9, 14, TEA2, 4); }
+}
+function catchIt(t) {
+  const k = out(prog(t, 5.3, 5.7)), land = prog(t, 5.3, 6.0);
+  fill('#a2acc4'); floorLines('#66728c', 120);
+  const px = lerp(520, 330, k), sq = Math.sin(land * Math.PI * 3) * (1 - land) * .2;
+  zoom(1 + .08 * prog(t, 5.3, 6.35), 330, 780, () => {
+    palm(px, 850, 1.25);
+    at(px - 5, 760, 1.3 * (1 + sq), () => biscuit(0, 0, 1, { eyes: 0, mouth: 'o' }, -.08), 0, 1.3 * (1 - sq));
+    thumb(px, 850, 1.25);
+    for (let i = 0; i < 4; i++) { const q = prog(t, 5.7 + i * .15, 6.15 + i * .15); if (q > 0 && q < 1) { const x = px - 130 + i * 62, y = 880 + q * q * 300; g.beginPath(); g.moveTo(x, y - 24); g.quadraticCurveTo(x + 15, y + 6, x, y + 9); g.quadraticCurveTo(x - 15, y + 6, x, y - 24); paint(TEA, 4); } }
+  });
+}
+function relief(t) {
+  fill('#a9b6cc'); g.fillStyle = '#9fabc3'; g.fillRect(-50, 900, 820, 500); floorLines('#66728c', 900); line([[-50, 900], [800, 900]], '#66728c', 3);
+  const sigh = ease(prog(t, 6.5, 6.8));
+  zoom(1 + .06 * prog(t, 6.35, 6.9), 360, 700, () => {
+    person(440, 640 + sigh * 20, 1.3, { lid: .75 * sigh, look: [-.8, .5], mouth: 'o', brow: 8, sweat: prog(t, 6.35, 6.9) }, []);
+    tube([330, 730], [260, 960], [180, 850], 56, SKIN);
+    palm(180, 850, .62, { noShadow: true, short: true }); biscuit(172, 805, .72, { eyes: 0, mouth: 'o' }, -.06); thumb(180, 850, .62);
+  });
+}
+const BG = [[6.9, [162, 172, 196]], [7.6, [52, 56, 82]], [8.2, [92, 56, 120]], [8.9, [170, 70, 146]], [9.55, [112, 76, 140]], [9.9, [74, 84, 130]]];
+function bgAt(t) { let i = 0; while (i < BG.length - 2 && t > BG[i + 1][0]) i++; const [a, x] = BG[i], [b, y] = BG[i + 1], k = prog(t, a, b); return x.map((v, j) => Math.round(lerp(v, y[j], k))); }
+// the biscuit's song: [start, length]; the pitches live in sfx.py
+const SONG = [[7.45, .4], [7.88, .4], [8.31, .72], [9.06, .26], [9.35, .5]];
+const singing = t => { for (const [a, d] of SONG) if (t >= a && t < a + d) return Math.min(1, (t - a) / .07, (a + d - t) / .07); return 0; };
+function bondFace(t) {
+  if (t < 7.15) return { eyes: 0 };
+  if (t < 7.45) return { eyes: ease(prog(t, 7.15, 7.4)), mouth: 'o' };
+  const o = singing(t), tear = t > 8.55 ? prog(t, 8.55, 9.3) : null;
+  if (t >= 9.85) return { look: [0, -1], big: true, brow: 6, mouth: 'smile', tear };
+  // eyes shut in bliss on the long high note
+  return { eyes: (t > 8.4 && t < 8.95) ? 0 : 1, look: [0, -1], big: true, brow: 9, mouth: 'sing', open: o, tear };
+}
+function note(x, y, s, col) { at(x, y, s, () => { line([[12, 6], [12, -46], [34, -32]], INK, 12); line([[12, 6], [12, -46], [34, -32]], col, 6); ell(0, 8, 15, 11, col, 4, -.4); }); }
+function bond(t) {
+  const [r, gg, b] = bgAt(t);
+  fill(`rgb(${r},${gg},${b})`); floorLines(`rgba(0,0,0,.22)`, 80, 560);
+  zoom(1 + .24 * ease(prog(t, 6.9, 9.9)), 330, 760, () => {
+    const br = Math.sin(t * 2.6) * 3, o = singing(t), sway = t > 7.45 ? Math.sin((t - 7.45) * 5.2) * .09 : 0;
+    palm(330, 860, 1.25); biscuit(325 + sway * 90, 730 + br - o * 12, 1.5, bondFace(t), -.04 + sway, { stretch: o * .05 }); thumb(330, 860, 1.25);
+    SONG.forEach(([a], i) => { const q = prog(t, a, a + 1.1); if (q > 0 && q < 1) note(325 + (i % 2 ? 1 : -1) * (130 + q * 70) + Math.sin(q * 9) * 16, 640 - q * 260, .9 + q * .4, ['#ffd23f', '#7fd4ff', '#ff6f91'][i % 3]); });
+  });
+}
+function blowOn(t) {
+  const k = prog(t, 9.9, 10.55), blowing = k < .75;
+  zoom(1.22, 340, 660, () => {
+    room(t);
+    person(410, 600, 1.05, { lid: blowing ? .9 : .5, look: [-.7, .6], mouth: blowing ? 'blow' : 'flat', tilt: -.1 }, []);
+    table(); packet(150, 880); glass(465, 892, 1);
+    tube([310, 672], [240, 850], [205, 740], 42, SKIN);
+    const wob = blowing ? Math.sin(t * 40) * .07 : 0;
+    palm(205, 745, .42, { noShadow: true, short: true }); biscuit(198, 710, .66, { eyes: 0, mouth: 'smile' }, -.06 + wob); thumb(205, 745, .42);
+    if (blowing) for (let i = 0; i < 4; i++) { const q = (t * 3 + i / 4) % 1, x = 370 - q * 100, y = 585 + q * (50 + i * 22); curve([x, y], [x - 24, y - 4], [x - 46, y + 20], '#fff', 7); }
+  });
+}
+function grip(t) {
+  const k = out(prog(t, 10.55, 10.75)), sh = Math.sin(t * 80) * 4;
+  fill('#a2acc4'); floorLines('#66728c', 120);
+  zoom(1 + .15 * ease(prog(t, 10.55, 11.0)), 340, 700, () => {
+    palm(320 + sh, lerp(880, 800, k), 1.3, { noShadow: true });
+    biscuit(315 + sh, lerp(750, 680, k), 1.45, { big: true, look: [1, 0], brow: 12, mouth: t < 10.75 ? 'o' : 'scream' }, -.25 * k);
+    // the fingers close over the biscuit's edge
+    at(lerp(80, 170, k) + sh, lerp(960, 790, k), 1, () => {
+      g.beginPath(); g.moveTo(90, 90); g.bezierCurveTo(-60, 100, -80, -20, -30, -70); g.bezierCurveTo(10, -105, 60, -80, 45, -35); g.bezierCurveTo(85, -30, 95, 10, 70, 30); g.bezierCurveTo(110, 40, 120, 75, 90, 90); paint(SKIN, 6);
+      curve([45, -35], [5, -40], [-20, -10], INK, 5); curve([70, 30], [30, 20], [-5, 45], INK, 5);
+    });
+  });
+}
+function slam(t) {
+  const up = back(prog(t, 11.0, 11.16)), down = Math.pow(prog(t, 11.45, 11.56), 2);
+  const hx = lerp(lerp(560, 605, up), 470, down), hy = lerp(lerp(700, 380, up), 700, down);
+  zoom(1.12, 420, 640, () => {
+    room(t);
+    person(360, 590, 1.05, { lid: .55, look: down ? [.6, .8] : [0, 0], mouth: 'flat', tilt: .04 }, []);
+    table(); packet(150, 880);
+    biscuit(hx, hy - 55, .7, { big: true, look: [-.6, 1], mouth: 'scream', brow: 10 }, down * 1.3);
+    glass(465, 892, 1);
+    tube([460, 664], [lerp(600, 690, up), lerp(760, 640, up)], [hx, hy], 42, SKIN); ell(hx, hy, 38, 34, SKIN, 6);
+    if (down > .05) for (let i = -1; i <= 1; i++) line([[hx + i * 40, hy - 260], [hx + i * 30, hy - 110]], '#fff', 7);
+  });
+}
+function drop(x, y, a, r) { at(x, y, 1, () => { g.beginPath(); g.moveTo(-r * 2.4, 0); g.quadraticCurveTo(-r * .2, -r, r * .6, -r * .8); g.bezierCurveTo(r * 1.5, -r * .5, r * 1.5, r * .5, r * .6, r * .8); g.quadraticCurveTo(-r * .2, r, -r * 2.4, 0); paint(TEA, 4); }, a); }
+function splash(x, y, k) {
+  for (let i = 0; i < 11; i++) {
+    const a = -Math.PI * (.08 + .84 * i / 10), v = 130 + rnd(i) * 110 + (i < 3 || i > 7 ? 90 : 0);
+    const vx = Math.cos(a) * v, vy = Math.sin(a) * v * 1.5;
+    drop(x + vx * k * 1.4, y + vy * k + 330 * k * k, Math.atan2(vy + 660 * k, vx * 1.4), 10 + rnd(i + 5) * 9);
+  }
+}
+function aftermath(t) {
+  const droop = ease(prog(t, 11.75, 11.95));
+  zoom(1.12 + .06 * droop, 420, 640, () => {
+    room(t);
+    // deadpan: he looks at his empty fingers
+    person(360, 590 + droop * 8, 1.05, { lid: .62, look: droop ? [.5, .9] : [0, 0], mouth: 'flat', tilt: droop * .09 }, []);
+    table(); packet(150, 880); glass(465, 892, 1);
+    tube([460, 664], [590, 800], [520, 640], 42, SKIN); ell(520, 636, 34, 30, SKIN, 6); ell(494, 610, 13, 26, SKIN, 5, -.5); ell(528, 600, 13, 26, SKIN, 5, .1);
+    const k = prog(t, 11.56, 11.85); if (k < 1) splash(465, 725, k);
+  });
+}
+function mush(t) {
+  fill('#a9b6cc'); floorLines('#8a96b0', 100);
+  zoom(1 + .08 * prog(t, 12.1, 12.7), 360, 700, () => {
+    ell(360, 720, 340, 300, '#e8f4fb', 10); ell(360, 720, 295, 258, TEA, 8); ell(360, 728, 250, 215, TEA2, 0);
+    const bob = Math.sin(t * 4) * 5;
+    const blob = (x, y, r, seed, col) => { g.beginPath(); for (let i = 0; i <= 10; i++) { const a = i / 10 * 6.283, q = r * (.62 + .55 * rnd(seed + i % 10)); const px = x + Math.cos(a) * q * 1.25, py = y + Math.sin(a) * q * .75 + bob; i ? g.quadraticCurveTo(x + Math.cos(a - .31) * q * 1.5, y + Math.sin(a - .31) * q * .9 + bob, px, py) : g.moveTo(px, py); } g.closePath(); paint(col, 4); };
+    blob(350, 745, 135, 3, '#c98f45'); blob(365, 735, 100, 20, '#dba653');
+    for (const [x, y, r, n] of [[175, 660, 26, 40], [540, 800, 32, 55], [230, 870, 20, 66], [505, 610, 17, 77]]) blob(x, y, r, n, '#dba653');
+    const e = t > 12.44 && t < 12.54 ? 0 : 1;
+    for (const sx of [-48, 56]) { const y = 712 + bob + (sx > 0 ? 24 : 0); ell(360 + sx, y, 31, 31 * e + 2, '#fff', 5); if (e) ell(360 + sx, y + (sx > 0 ? 9 : -2), 14, 14, INK, 0); }
+    curve([318, 808 + bob], [356, 782 + bob], [398, 822 + bob], INK, 7);
+  });
+}
+const SHOTS = [[0, wideDunk], [1.7, cupClose], [2.9, eyesPop], [3.5, fall], [4.4, dive], [5.3, catchIt], [6.35, relief], [6.9, bond], [9.9, blowOn], [10.55, grip], [11.0, slam], [11.56, aftermath], [12.1, mush], [12.72, () => fill('#000')]];
+window.draw = t => {
+  g.setTransform(1.5, 0, 0, 1.5, 0, 0); g.lineCap = g.lineJoin = 'round';
+  let s = SHOTS[0][1]; for (const [a, f] of SHOTS) if (t >= a - 1e-6) s = f;
+  s(t);
+};
+draw(0);
+</script>
