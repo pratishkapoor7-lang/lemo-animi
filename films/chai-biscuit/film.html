@@ -345,9 +345,61 @@ function mush(t) {
   });
 }
 const SHOTS = [[0, wideDunk], [1.7, cupClose], [2.9, eyesPop], [3.5, fall], [4.4, dive], [5.3, catchIt], [6.35, relief], [6.9, bond], [9.9, blowOn], [10.55, grip], [11.0, slam], [11.56, aftermath], [12.1, mush], [12.72, () => fill('#000')]];
+
+// ---------- version that follows the written script exactly (film.html#script) ----------
+function lunge(t) {
+  const k = out(prog(t, 3.0, 4.6));
+  fill('#232a3d'); rays(560, 500, '#414b66', 14);
+  const x = lerp(690, 500, k), y = lerp(280, 490, k), sc = .85 + .2 * k;
+  person(x, y, sc, { pop: .6, look: [-.8, .8], mouth: 'grit', brow: 14, tilt: -.4 }, [[[90, 60], [220, 0], [250, -110]]]);
+  ell(80, 1190, 520, 300, '#e8f4fb', 10); ell(80, 1200, 450, 250, TEA, 8); ell(40, 1210, 300, 150, TEA2, 0);
+  const by = 955 + 45 * prog(t, 3, 4.6) - 90 * ease(prog(t, 4.65, 5.0));
+  biscuit(260, by, .9, null, Math.PI / 2 + .45, { crack: .7 });
+  const hx = lerp(x - 150, 300, k), hy = lerp(y + 130, by + 20, k), ax = x - 90 * sc, ay = y + 60 * sc;
+  tube([ax, ay], [ax - 110, (ay + hy) / 2 - 30], [hx + 30, hy - 10], 56, SKIN);
+  ell(hx + 20, hy - 20, 80, 46, SKIN, 6, -.5);
+  for (const [dx, dy] of [[-48, 2], [-16, 34], [26, 46]]) ell(hx + dx, hy + dy, 23, 52, SKIN, 6, .55);
+  if (t > 4.45) { splash(270, by + 40, prog(t, 4.45, 5.0) * .5); }
+}
+function bondScript(t) {
+  fill('#6d3b86'); floorLines('rgba(0,0,0,.22)', 80);
+  const f = t < 6.4 ? { eyes: 0 } : t < 6.8 ? { eyes: ease(prog(t, 6.4, 6.7)), look: [0, 0], mouth: 'o' }
+    : t < 7.3 ? { look: [0, -1], big: true, mouth: 'o' }
+    : t < 8.5 ? { look: [0, -1], big: true, brow: 10, mouth: 'wob', w: t, tear: t > 7.75 ? prog(t, 7.75, 8.5) : null }
+    : { look: [0, -1], big: true, brow: 6, mouth: 'smile', tear: 1 };
+  zoom(1 + .22 * ease(prog(t, 6, 9)), 330, 760, () => { palm(330, 860, 1.25); biscuit(325, 730 + Math.sin(t * 2.6) * 3, 1.5, f, -.04); thumb(330, 860, 1.25); });
+}
+// he holds it, blows on it, then dunks it back without a thought
+function comfort(t) {
+  const blowing = t > 9.4 && t < 10.15, d = ease(prog(t, 10.2, 10.6));
+  zoom(1.22, 340, 660, () => {
+    room(t);
+    person(410, 600, 1.05, { lid: blowing || d ? .9 : .45, look: [-.7, .6], mouth: blowing ? 'blow' : 'smile', tilt: -.1 + d * .12 }, []);
+    table(); packet(150, 880);
+    const hx = lerp(205, 465, d), hy = lerp(745, 735, d) - Math.sin(d * Math.PI) * 130;
+    if (d < 1) biscuit(hx - 7, hy - 35 + d * 85, .66, { eyes: d ? 0 : 1, look: [1, -.6], mouth: 'smile' }, -.06 + (blowing ? Math.sin(t * 40) * .07 : 0) + d * 1.6);
+    glass(465, 892, 1);
+    tube([310, 672], [lerp(240, 330, d), lerp(850, 800, d)], [hx, hy], 42, SKIN); ell(hx, hy + 6, 38, 30, SKIN, 6);
+    if (blowing) for (let i = 0; i < 4; i++) { const q = (t * 3 + i / 4) % 1, x = 370 - q * 100, y = 585 + q * (50 + i * 22); curve([x, y], [x - 24, y - 4], [x - 46, y + 20], '#fff', 7); }
+    if (t > 10.6 && t < 10.9) splash(465, 725, prog(t, 10.6, 10.9) * .7);
+  });
+}
+function freeze(t) {
+  const toCup = ease(prog(t, 11.35, 11.45));
+  zoom(1.3 + .1 * prog(t, 11, 11.6), 400, 640, () => {
+    room(10.9); // the clock stops with him
+    person(360, 590, 1.05, { pop: .45, look: [lerp(.9, .5, toCup), lerp(.2, 1, toCup)], mouth: 'flat', brow: 8 }, []);
+    table(); packet(150, 880); glass(465, 892, 1);
+    tube([460, 664], [600, 790], [530, 610], 42, SKIN); ell(530, 606, 34, 30, SKIN, 6); ell(504, 580, 13, 26, SKIN, 5, -.5); ell(538, 570, 13, 26, SKIN, 5, .1);
+  });
+}
+const SCRIPT_SHOTS = [[0, t => wideDunk(t * .85)], [2.0, t => cupClose(1.7 + (t - 2) * 1.6)], [2.65, t => eyesPop(2.9 + (t - 2.65))],
+  [3.0, lunge], [5.0, t => catchIt(5.3 + (t - 5) * 1.4)], [5.5, t => relief(6.35 + (t - 5.5))], [6.0, bondScript], [9.0, comfort],
+  [11.0, freeze], [11.6, t => mush(12.1 + (t - 11.6))], [12.1, () => fill('#000')]];
+const LIST = location.hash === '#script' ? SCRIPT_SHOTS : SHOTS;
 window.draw = t => {
   g.setTransform(1.5, 0, 0, 1.5, 0, 0); g.lineCap = g.lineJoin = 'round';
-  let s = SHOTS[0][1]; for (const [a, f] of SHOTS) if (t >= a - 1e-6) s = f;
+  let s = LIST[0][1]; for (const [a, f] of LIST) if (t >= a - 1e-6) s = f;
   s(t);
 };
 draw(0);
